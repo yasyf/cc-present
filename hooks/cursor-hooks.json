@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "${CURSOR_PLUGIN_ROOT}/plugin/hooks/cursor-session-start.sh",
+        "timeout": 10
+      }
+    ],
+    "preToolUse": [
+      {
+        "matcher": "Shell|Write",
+        "command": "${CURSOR_PLUGIN_ROOT}/plugin/hooks/cursor-pre-tool-use.sh",
+        "timeout": 10
+      }
+    ]
+  }
+}

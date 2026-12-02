@@ -110,7 +110,7 @@ type triageEntry struct {
 // asset store, the pack registry and bundle routes, and the SPA static handler
 // on the daemon's mux. Go's pattern mux gives the more specific /api, /assets,
 // and /packs routes precedence over the catch-all.
-func mountREST(s *ccd.Server, ast *assets.Store, loader *packs.Loader, version string, tp *meshtrust.Provider) {
+func mountREST(s *ccd.Server, ast *assets.Store, loader *packs.Loader, version string, tp *meshtrust.Provider) *restServer {
 	rs := &restServer{
 		db:          s.DB,
 		append:      s.Append,
@@ -127,6 +127,7 @@ func mountREST(s *ccd.Server, ast *assets.Store, loader *packs.Loader, version s
 		designDocsRoot: os.Getenv("DESIGN_DOCS_ROOT"),
 	}
 	rs.routes(s.Mux())
+	return rs
 }
 
 // routes registers every REST and static handler on mux. Go's pattern mux gives

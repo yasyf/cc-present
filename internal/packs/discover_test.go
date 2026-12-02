@@ -190,3 +190,25 @@ func TestDiscoverNewestInstallWins(t *testing.T) {
 		t.Fatalf("winner dir = %q, want newest install %q", reg.Packs()[0].Dir, want)
 	}
 }
+
+func TestWorkspacePackDirs(t *testing.T) {
+	ws := t.TempDir()
+	writeTreeInto(t, filepath.Join(ws, ".claude", "components", "standup"), packFiles("standup"))
+	writeTreeInto(t, filepath.Join(ws, ".claude", "components", "arch"), packFiles("arch"))
+	writeTreeInto(t, filepath.Join(ws, ".cursor", "components", "custom"), packFiles("custom"))
+
+	got := WorkspacePackDirs(ws)
+	want := []string{
+		filepath.Join(ws, ".cursor", "components", "custom"),
+		filepath.Join(ws, ".claude", "components", "arch"),
+		filepath.Join(ws, ".claude", "components", "standup"),
+	}
+	if len(got) != len(want) {
+		t.Fatalf("WorkspacePackDirs = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("WorkspacePackDirs[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

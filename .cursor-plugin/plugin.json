@@ -1,0 +1,24 @@
+{
+  "name": "cc-present",
+  "displayName": "cc-present",
+  "version": "0.61.6",
+  "description": "Live interactive approval boards, choices, and custom block packs inline in Cursor chat via MCP Apps, with Canvas routing for read-only deliverables and Cloud Agent steer delivery.",
+  "author": {
+    "name": "Yasyf Mohamedali",
+    "email": "yasyfm@gmail.com"
+  },
+  "homepage": "https://github.com/yasyf/cc-present",
+  "repository": "https://github.com/yasyf/cc-present",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": [
+    "mcp",
+    "mcp-apps",
+    "approval-board",
+    "interactive",
+    "canvas"
+  ],
+  "skills": "./plugin/skills/",
+  "agents": "./plugin/agents/",
+  "hooks": "./hooks/cursor-hooks.json",
+  "mcpServers": "./mcp.cursor.json"
+}

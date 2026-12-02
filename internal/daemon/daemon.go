@@ -128,7 +128,9 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 	s.Register(OpMoveVerdicts, handleMoveVerdicts)
 	s.Register(OpCarryVerdict, handleCarryVerdict)
 	s.Register(OpBlockShow, handleBlockShow)
-	mountREST(s, ast, loader, runtimeBuild, tp)
+	rs := mountREST(s, ast, loader, runtimeBuild, tp)
+	s.Register(OpSnapshot, func(hc ccd.HandlerCtx) ccd.Reply { return rs.handleControlSnapshot(hc) })
+	s.Register(OpInteract, func(hc ccd.HandlerCtx) ccd.Reply { return rs.handleControlInteract(hc) })
 	return s, nil
 }
 

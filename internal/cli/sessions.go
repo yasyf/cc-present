@@ -42,7 +42,9 @@ func newSessionsCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			_, port, err := cl.Resolve(ctx, sessionOr(""), mustCwd(""), d.ClaudePID())
+			scope := mustCwd("")
+			pid := d.ClaudePID()
+			_, port, err := cl.Resolve(ctx, sessionOr(ctx, "", scope, pid), scope, pid)
 			if err != nil {
 				return err
 			}

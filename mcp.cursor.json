@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cc-present": {
+      "command": "${CURSOR_PLUGIN_ROOT}/plugin/bin/cc-present",
+      "args": ["mcp"]
+    }
+  }
+}

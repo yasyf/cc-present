@@ -314,3 +314,62 @@ func (cl *Client) BlockShow(ctx context.Context, session, scope string, pid int,
 	}
 	return out, nil
 }
+
+// BoardSnapshot is the reduced board state returned by Client.Snapshot for
+// inline MCP App hydration and read-only polling.
+type BoardSnapshot struct {
+	SubjectID string          `json:"subjectId"`
+	Slug      string          `json:"slug"`
+	Seq       int64           `json:"seq"`
+	Revision  int             `json:"revision"`
+	State     json.RawMessage `json:"state"`
+	URL       string          `json:"url"`
+}
+
+// Snapshot returns the full reduced board state for subjectRef (subject id or
+// slug; empty resolves the window's active board).
+func (cl *Client) Snapshot(ctx context.Context, session, scope string, pid int, subjectRef string) (BoardSnapshot, error) {
+	reply, res, err := cl.do(ctx, OpSnapshot, session, scope, pid, body{ID: subjectRef})
+	if err != nil {
+		return BoardSnapshot{}, err
+	}
+	return BoardSnapshot{
+		SubjectID: reply.SubjectID,
+		Slug:      res.Slug,
+		Seq:       res.Rev,
+		Revision:  res.Revision,
+		State:     res.State,
+		URL:       res.URL,
+	}, nil
+}
+
+// InteractResult is what OpInteract returns after persisting a human
+// interaction into the event log.
+type InteractResult struct {
+	SubjectID string
+	Seq       int64
+	Slug      string
+	Revision  int
+	URL       string
+}
+
+// Interact validates and appends one human interaction to subjectRef (or the
+// window's active board when empty), sharing the exact persistence and Slack
+// mirror path as POST /api/interactions.
+func (cl *Client) Interact(ctx context.Context, session, scope string, pid int, subjectRef, nonce string, interactionJSON json.RawMessage) (InteractResult, error) {
+	reply, res, err := cl.do(ctx, OpInteract, session, scope, pid, body{
+		ID:          subjectRef,
+		Nonce:       nonce,
+		Interaction: interactionJSON,
+	})
+	if err != nil {
+		return InteractResult{}, err
+	}
+	return InteractResult{
+		SubjectID: reply.SubjectID,
+		Seq:       res.Rev,
+		Slug:      res.Slug,
+		Revision:  res.Revision,
+		URL:       res.URL,
+	}, nil
+}

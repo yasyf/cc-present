@@ -66,8 +66,8 @@ func newAskCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
 			scope := mustCwd(cwd)
+			sess, pid := artifactWindow(ctx, d, session, scope)
 			_, port, err := cl.Resolve(ctx, sess, scope, pid)
 			if err != nil {
 				return err
@@ -112,8 +112,9 @@ func newSendCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
-			b := board{sess, mustCwd(cwd), pid, ccdaemon.Writer{Lane: lane}}
+			scope := mustCwd(cwd)
+			sess, pid := artifactWindow(ctx, d, session, scope)
+			b := board{sess, scope, pid, ccdaemon.Writer{Lane: lane}}
 			st, err := readBoard(ctx, cl, b)
 			if err != nil {
 				return err
@@ -726,7 +727,7 @@ func newSlackSyncCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			switch args[0] {
 			case "answered":
 				return cl.SlackAnswer(ctx, sess, mustCwd(cwd), pid, raw)

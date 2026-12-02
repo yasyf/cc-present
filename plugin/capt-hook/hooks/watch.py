@@ -21,7 +21,7 @@ class PipesWatch(CustomCondition):
 
 hook(
     Event.PreToolUse,
-    only_if=[Tool("Monitor", "Bash"), PipesWatch()],
+    only_if=[Tool("Monitor", "Bash", "Shell"), PipesWatch()],
     skip_if=[Annotated("raw")],
     message=(
         "A pipe after `cc-present watch` holds each board event until the next one arrives. "
@@ -37,8 +37,13 @@ hook(
             tool="Bash",
             command='"${CLAUDE_PLUGIN_ROOT}/bin/cc-present" watch --session s --once | jq .type',
         ): Block(pattern="bare"),
+        Input(
+            tool="Shell",
+            command="cc-present watch --session s | jq .type",
+        ): Block(pattern="bare"),
         Input(tool="Monitor", command='cc-present watch --session "$CLAUDE_CODE_SESSION_ID"'): Allow(),
         Input(tool="Monitor", command='cc-present watch --session "$CLAUDE_CODE_SESSION_ID" 2>/dev/null'): Allow(),
+        Input(tool="Shell", command="cc-present watch --session s"): Allow(),
         Input(tool="Bash", command="cc-present outcomes --new | jq ."): Allow(),
         Input(tool="Bash", command="cc-present watch --session s --once | grep -v x  # ccx:raw"): Allow(),
     },

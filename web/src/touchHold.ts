@@ -1,5 +1,4 @@
-import { request } from '@cc-interact/react';
-import { withToken } from './token';
+import { getTransport } from './transport';
 
 export const AFTER_ANSWER_MS = 60_000;
 export const WHILE_TYPING_MS = 5 * 60_000;
@@ -15,10 +14,7 @@ const holds = new Map<string, Hold>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
 function report({ subject, blockId }: Hold) {
-  void request(withToken('/api/touching'), {
-    method: 'POST',
-    body: JSON.stringify({ subject, blockId }),
-  }).catch(() => undefined);
+  getTransport().reportTouching(subject, blockId);
 }
 
 function beat() {

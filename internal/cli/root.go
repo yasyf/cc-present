@@ -41,6 +41,8 @@ func NewRootCmd() *cobra.Command {
 		cmd.AgentStopCmd(d),
 		cmd.AgentReportCmd(d),
 		// cc-present artifact commands.
+		newMCPCmd(d),
+		newSteerCmd(d),
 		newStartCmd(d),
 		newShowCmd(d),
 		newPushCmd(d),
