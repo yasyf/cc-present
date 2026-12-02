@@ -11,13 +11,13 @@ import (
 // handleControlSnapshot returns the full reduced board state, event sequence,
 // revision, slug, and URL for a subject named by body.ID (subject id or slug)
 // or the caller's active window subject when body.ID is empty.
-func (rs *restServer) handleControlSnapshot(hc ccd.HandlerCtx) ccd.Reply {
+func (rs *restServer) handleControlSnapshot(ctx context.Context, hc ccd.HandlerCtx) ccd.Reply {
 	b := decodeBody(hc.Env.Body)
-	id, err := rs.resolveControlSubject(hc, b.ID)
+	id, err := rs.resolveControlSubject(ctx, hc, b.ID)
 	if err != nil {
 		return errReply(err.Error())
 	}
-	board, err := caughtUp(hc.Ctx, hc.DB, id)
+	board, err := caughtUp(ctx, hc.DB, id)
 	if err != nil {
 		return errReply(err.Error())
 	}
@@ -27,7 +27,7 @@ func (rs *restServer) handleControlSnapshot(hc ccd.HandlerCtx) ccd.Reply {
 	if err != nil {
 		return errReply(err.Error())
 	}
-	slug, err := subjectSlug(hc.Ctx, hc.DB, id)
+	slug, err := subjectSlug(ctx, hc.DB, id)
 	if err != nil {
 		return errReply(err.Error())
 	}
@@ -45,7 +45,7 @@ func (rs *restServer) handleControlSnapshot(hc ccd.HandlerCtx) ccd.Reply {
 // exact same validation, SQLite event log, and Slack mirror pipeline as POST
 // /api/interactions. MCP App tools/call interactions ride this control-plane op
 // so browser tabs, iOS clients, Slack mirrors, and Cloud steer sinks stay in sync.
-func (rs *restServer) handleControlInteract(hc ccd.HandlerCtx) ccd.Reply {
+func (rs *restServer) handleControlInteract(ctx context.Context, hc ccd.HandlerCtx) ccd.Reply {
 	b := decodeBody(hc.Env.Body)
 	if len(b.Interaction) == 0 {
 		return errReply("interact requires an interaction payload")
@@ -57,7 +57,7 @@ func (rs *restServer) handleControlInteract(hc ccd.HandlerCtx) ccd.Reply {
 	if err := json.Unmarshal(b.Interaction, &it); err != nil {
 		return errReply("decode interaction: " + err.Error())
 	}
-	id, err := rs.resolveControlSubject(hc, b.ID)
+	id, err := rs.resolveControlSubject(ctx, hc, b.ID)
 	if err != nil {
 		return errReply(err.Error())
 	}
@@ -74,23 +74,23 @@ func (rs *restServer) handleControlInteract(hc ccd.HandlerCtx) ccd.Reply {
 	board.answering.Lock()
 	defer board.answering.Unlock()
 
-	seq, card, q, _, err := rs.recordInteraction(hc.Ctx, board, id, &req, "127.0.0.1:0")
+	seq, card, q, _, err := rs.recordInteraction(ctx, board, id, &req, "127.0.0.1:0")
 	if err != nil {
 		return errReply(err.Error())
 	}
-	slug, err := subjectSlug(hc.Ctx, rs.db(), id)
+	slug, err := subjectSlug(ctx, rs.db(), id)
 	if err != nil {
 		return errReply(err.Error())
 	}
 	if it.Type == EventTriageDecided {
-		go func(ctx context.Context, copyIt interaction) {
-			if err := rs.redrawGroupCards(ctx, id, &copyIt); err != nil {
+		go func(bgCtx context.Context, copyIt interaction) {
+			if err := rs.redrawGroupCards(bgCtx, id, &copyIt); err != nil {
 				slog.Error("redraw pr-groups slack cards", "subject", id, "block", copyIt.BlockID, "err", err)
 			}
-		}(context.WithoutCancel(hc.Ctx), it)
+		}(context.WithoutCancel(ctx), it)
 	}
 	if card != nil {
-		if err := rs.answerOnSlack(context.WithoutCancel(hc.Ctx), board, id, card, q, &it, artifactURL(hc.HTTPPort, slug)); err != nil {
+		if err := rs.answerOnSlack(context.WithoutCancel(ctx), board, id, card, q, &it, artifactURL(hc.HTTPPort, slug)); err != nil {
 			return errReply(err.Error())
 		}
 	}
@@ -103,9 +103,9 @@ func (rs *restServer) handleControlInteract(hc ccd.HandlerCtx) ccd.Reply {
 	return ccd.Reply{OK: true, SubjectID: id, HTTPPort: hc.HTTPPort, Body: raw}
 }
 
-func (rs *restServer) resolveControlSubject(hc ccd.HandlerCtx, ref string) (string, error) {
+func (rs *restServer) resolveControlSubject(ctx context.Context, hc ccd.HandlerCtx, ref string) (string, error) {
 	if ref != "" {
-		id, ok, err := rs.resolve(hc.Ctx, ref)
+		id, ok, err := rs.resolve(ctx, ref)
 		if err != nil {
 			return "", err
 		}

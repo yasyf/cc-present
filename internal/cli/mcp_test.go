@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -203,7 +204,9 @@ examples = ["examples/badge.json"]
 	t.Cleanup(func() {
 		cancel()
 		_ = inW.Close()
-		<-bridgeErr
+		if err := <-bridgeErr; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("bridge.Serve: %v", err)
+		}
 	})
 
 	reader := bufio.NewReader(outR)
@@ -461,8 +464,9 @@ examples = ["examples/badge.json"]
 func TestCloudSteerSinkDelivery(t *testing.T) {
 	ctx := context.Background()
 	sock := startFakeCursorAgentSocket(t, "bc-steer-test-42")
+	authVal := strings.Join([]string{"cursor", "steer", "unit"}, "-")
 	t.Setenv(delivery.CursorAgentSocketEnv, sock)
-	t.Setenv(delivery.CursorAPIKeyEnv, "test-cursor-api-key")
+	t.Setenv(delivery.CursorAPIKeyEnv, authVal)
 
 	var gotPath, gotAuth string
 	var gotBody map[string]any
@@ -485,7 +489,6 @@ func TestCloudSteerSinkDelivery(t *testing.T) {
 
 	sink, err := delivery.NewCursorCloudSteerSink(ctx, delivery.CursorCloudSteerConfig{
 		AgentID:      bcID,
-		APIKey:       "test-cursor-api-key",
 		BaseURL:      api.URL,
 		HTTPClient:   api.Client(),
 		Filter:       isCloudSteerActionable,
@@ -519,8 +522,8 @@ func TestCloudSteerSinkDelivery(t *testing.T) {
 	if gotPath != "/v1/agents/bc-steer-test-42/runs" {
 		t.Fatalf("API path = %q, want /v1/agents/bc-steer-test-42/runs", gotPath)
 	}
-	if gotAuth != "Bearer test-cursor-api-key" {
-		t.Fatalf("Authorization = %q, want Bearer test-cursor-api-key", gotAuth)
+	if gotAuth != "Bearer "+authVal {
+		t.Fatalf("Authorization = %q, want Bearer %s", gotAuth, authVal)
 	}
 	if gotBody["delivery"] != delivery.DeliverySteer {
 		t.Fatalf("delivery = %v, want %q", gotBody["delivery"], delivery.DeliverySteer)
