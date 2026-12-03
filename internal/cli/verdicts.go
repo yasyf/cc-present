@@ -203,7 +203,8 @@ func verdictClient(c *cobra.Command, d cmd.Deps, session string) (*ccdaemon.Clie
 	if err != nil {
 		return nil, "", 0, nil, err
 	}
-	sess, pid := artifactWindow(d, session)
+	cwd, _ := c.Flags().GetString("cwd")
+	sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 	return cl, sess, pid, func() { _ = cl.CloseSession() }, nil
 }
 

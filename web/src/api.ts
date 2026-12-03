@@ -6,14 +6,13 @@
 import {
   createQueryClient,
   createSubjectContext,
-  request,
   scopedKey,
   useOptimisticMutation,
 } from '@cc-interact/react';
 import { useQuery } from '@tanstack/react-query';
 import type { UseMutationResult } from '@tanstack/react-query';
 import { applyInteraction } from './reduce';
-import { withToken } from './token';
+import { getTransport } from './transport';
 import { uuid } from './uuid';
 import { isRoundStub } from './events';
 import type { Interaction, PresentState, RoundEntry, RoundRecord } from './events';
@@ -41,9 +40,7 @@ function roundsKey(subject: string) {
 }
 
 export async function loadSnapshot(subject: string): Promise<number> {
-  const snapshot = await request<{ seq: number; revision: number; state: PresentState }>(
-    withToken(`/api/state?session=${encodeURIComponent(subject)}`),
-  );
+  const snapshot = await getTransport().loadSnapshot(subject);
   queryClient.setQueryData(presentKey(subject), snapshot.state);
   queryClient.setQueryData(revisionKey(subject), snapshot.revision);
   return snapshot.seq;
@@ -58,10 +55,7 @@ export function useRoundRecords(subject: string, history: RoundEntry[], enabled:
   const stubbed = history.some(isRoundStub);
   const { data, isError } = useQuery({
     queryKey: roundsKey(subject),
-    queryFn: () =>
-      request<{ history: RoundRecord[] }>(withToken(`/api/rounds?session=${encodeURIComponent(subject)}`)).then(
-        (res) => res.history,
-      ),
+    queryFn: () => getTransport().loadRounds(subject),
     enabled: enabled && stubbed,
     staleTime: Infinity,
     gcTime: Infinity,
@@ -79,11 +73,7 @@ export function usePostInteraction(
   onError: (err: Error, interaction: Interaction) => void,
 ): UseMutationResult<unknown, Error, Interaction> {
   return useOptimisticMutation<Interaction, unknown, PresentState>({
-    mutationFn: (interaction) =>
-      request<unknown>(withToken('/api/interactions'), {
-        method: 'POST',
-        body: JSON.stringify({ subject, nonce: uuid(), interaction }),
-      }),
+    mutationFn: (interaction) => getTransport().postInteraction(subject, uuid(), interaction),
     queryKey: () => presentKey(subject),
     applyOptimistic: (cache, interaction) => applyInteraction(cache, interaction),
     onError,

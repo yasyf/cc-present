@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { loadTheme, saveTheme } from './preferences';
 import type { ThemeMode } from './preferences';
+import { getClientStorage } from './transport';
 
 export type { ThemeMode } from './preferences';
 
@@ -29,7 +30,7 @@ export interface Theme {
 }
 
 export function useTheme(): Theme {
-  const [mode, setMode] = useState<ThemeMode>(loadTheme);
+  const [mode, setMode] = useState<ThemeMode>(() => loadTheme(getClientStorage()));
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
 
   useEffect(() => {
@@ -46,7 +47,7 @@ export function useTheme(): Theme {
     } else {
       root.dataset.theme = mode;
     }
-    saveTheme(mode);
+    saveTheme(mode, getClientStorage());
   }, [mode]);
 
   const set = useCallback((next: ThemeMode) => setMode(next), []);

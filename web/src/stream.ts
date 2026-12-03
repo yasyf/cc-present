@@ -8,8 +8,10 @@
 // the marker lands the highWaterSeq fallback below treats every frame as replay
 // history and stays silent.
 
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { FC, ReactNode } from 'react';
 import { createEventStream } from '@cc-interact/react';
-import type { StreamToast } from '@cc-interact/react';
+import type { EventStreamProviderProps, EventStreamValue, StreamNotification, StreamToast } from '@cc-interact/react';
 import { applyEvent } from './reduce';
 import { presentKey, queryClient, revisionKey, snapshotKey } from './api';
 import { flatten, recordedAnswer } from './decide';
@@ -18,6 +20,7 @@ import { revisionStore } from './revision';
 import { blockLabel, threadFeed } from './threadFeed';
 import { hasThreadOpener, openThread } from './threadOpen';
 import { withToken } from './token';
+import { getTransport } from './transport';
 import type { PresentEvent, PresentState, WireFrame } from './events';
 
 const RECORDED_TOAST_MS = 60_000;
@@ -90,7 +93,7 @@ function frameToEvent(frame: WireFrame): PresentEvent {
   return { type: frame.type, payload: frame } as unknown as PresentEvent;
 }
 
-export const { EventStreamProvider, useEventStream } = createEventStream<WireFrame, PresentState>({
+const httpStream = createEventStream<WireFrame, PresentState>({
   queryKey: (subject) => presentKey(subject),
   // Mirror the library's default `/events?session=<subject>`, resume after the
   // snapshot's seq, then carry the page token so an off-loopback EventSource
@@ -124,3 +127,58 @@ export const { EventStreamProvider, useEventStream } = createEventStream<WireFra
     revisionStore.ingest(frame, ctx.cache, post?.revising ?? { blockIds: [] });
   },
 });
+
+const McpAppStreamContext = createContext<EventStreamValue | null>(null);
+
+let mcpToastId = 0;
+
+function McpAppEventStreamProvider({ subject, children }: { subject: string; children: ReactNode }) {
+  const [notifications, setNotifications] = useState<StreamNotification[]>([]);
+
+  const dismiss = useCallback((id: string) => {
+    setNotifications((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const notify = useCallback((toast: StreamToast) => {
+    const id = `mcp-toast-${++mcpToastId}`;
+    setNotifications((prev) => [...prev, { ...toast, id, at: Date.now() }]);
+  }, []);
+
+  useEffect(() => {
+    revisionStore.markLive();
+    const transport = getTransport();
+    if (!transport.subscribeSnapshot) return undefined;
+    return transport.subscribeSnapshot(subject, (snap) => {
+      queryClient.setQueryData(presentKey(subject), snap.state);
+      queryClient.setQueryData(revisionKey(subject), snap.revision);
+      queryClient.setQueryData(snapshotKey(subject), snap.seq);
+    });
+  }, [subject]);
+
+  const value = useMemo<EventStreamValue>(
+    () => ({
+      connected: true,
+      peerPresent: true,
+      caughtUp: true,
+      notifications,
+      notify,
+      dismiss,
+    }),
+    [notifications, notify, dismiss],
+  );
+
+  return createElement(McpAppStreamContext.Provider, { value }, children);
+}
+
+export const EventStreamProvider: FC<EventStreamProviderProps<string, void>> = (props) => {
+  if (getTransport().mode === 'mcp-app') {
+    return createElement(McpAppEventStreamProvider, { subject: props.subject, children: props.children });
+  }
+  return createElement(httpStream.EventStreamProvider, props);
+};
+
+export function useEventStream(): EventStreamValue {
+  const mcp = useContext(McpAppStreamContext);
+  if (mcp) return mcp;
+  return httpStream.useEventStream();
+}

@@ -7,6 +7,8 @@ import { markFailed, markPacksLoaded, registerPack } from './registry';
 import type { PackComponent } from './registry';
 import type { PackInfo, PacksResponse } from './manifest';
 import { withToken } from '../token';
+import { getTransport } from '../transport';
+import type { EmbeddedPacksPayload } from '../transport';
 
 type FetchFn = typeof fetch;
 type ImportFn = (url: string) => Promise<unknown>;
@@ -23,13 +25,15 @@ function hostApiSupported(v: unknown): boolean {
   return v === HOST_API;
 }
 
+const defaultImportFn: ImportFn = (url) => import(/* @vite-ignore */ url);
+
 let loadPromise: Promise<void> | null = null;
 
 // loadPacks fetches the manifest and imports every bundle, once per page. The
 // injectable fetch/import let tests drive it without a network or real modules.
 export function loadPacks(
   fetchFn: FetchFn = fetch,
-  importFn: ImportFn = (url) => import(/* @vite-ignore */ url),
+  importFn: ImportFn = defaultImportFn,
 ): Promise<void> {
   if (!loadPromise) loadPromise = doLoad(fetchFn, importFn);
   return loadPromise;
@@ -40,9 +44,16 @@ export function resetLoadForTest(): void {
 }
 
 async function doLoad(fetchFn: FetchFn, importFn: ImportFn): Promise<void> {
-  const packs = await loadManifest(fetchFn);
+  const embedded = fetchFn === fetch ? getTransport().loadEmbeddedPacks() : null;
+  const packs = embedded ? registerEmbeddedManifest(embedded) : await loadManifest(fetchFn);
   markPacksLoaded();
-  await Promise.all(packs.map((def) => importPack(def, importFn)));
+  await Promise.all(packs.map((def) => importPack(def, importFn, embedded)));
+}
+
+function registerEmbeddedManifest(embedded: EmbeddedPacksPayload): PackInfo[] {
+  if (!isPacksResponse(embedded)) return [];
+  for (const def of embedded.packs) registerPack(def);
+  return embedded.packs;
 }
 
 // loadManifest fetches GET /api/packs and registers every pack it declares. It
@@ -82,9 +93,31 @@ function isPackInfo(def: unknown): def is PackInfo {
   );
 }
 
-async function importPack(def: PackInfo, importFn: ImportFn): Promise<void> {
+async function importEmbeddedSource(source: string, importFn: ImportFn): Promise<unknown> {
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Blob !== 'undefined') {
+    const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    try {
+      return await importFn(blobUrl);
+    } catch {
+      // Fall back to a data URL if blob: imports are blocked by the host CSP.
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+  const dataUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
+  return importFn(dataUrl);
+}
+
+async function importPack(
+  def: PackInfo,
+  importFn: ImportFn,
+  embedded: EmbeddedPacksPayload | null,
+): Promise<void> {
   try {
-    const mod = (await importFn(withToken(def.bundle))) as PackModule;
+    const embeddedSource = embedded?.bundles?.[def.bundle];
+    const mod = (embeddedSource !== undefined
+      ? await importEmbeddedSource(embeddedSource, importFn)
+      : await importFn(withToken(def.bundle))) as PackModule;
     const bundle = mod.default;
     if (!bundle || !hostApiSupported(bundle.hostApi) || !isPlainObject(bundle.blocks)) {
       markFailed(def.name);
@@ -99,7 +132,14 @@ async function importPack(def: PackInfo, importFn: ImportFn): Promise<void> {
       const comp = bundleBlocks[bare];
       if (isComponent(comp)) components[bare] = comp as PackComponent;
     }
-    if (def.styles) injectStyles(withToken(def.styles));
+    if (def.styles) {
+      const embeddedCSS = embedded?.styles?.[def.styles];
+      if (embeddedCSS !== undefined) {
+        injectInlineStyles(def.styles, embeddedCSS);
+      } else {
+        injectStyles(withToken(def.styles));
+      }
+    }
     registerPack(def, components);
   } catch {
     markFailed(def.name);
@@ -121,4 +161,12 @@ function injectStyles(href: string): void {
   link.href = href;
   link.dataset.packStyle = href;
   document.head.appendChild(link);
+}
+
+function injectInlineStyles(key: string, css: string): void {
+  if (document.querySelector(`style[data-pack-style="${key}"]`)) return;
+  const style = document.createElement('style');
+  style.dataset.packStyle = key;
+  style.textContent = css;
+  document.head.appendChild(style);
 }

@@ -25,31 +25,7 @@ import (
 )
 
 func mustCwd(cwd string) string {
-	if cwd != "" {
-		return cwd
-	}
-	d, _ := os.Getwd()
-	return d
-}
-
-// sessionOr defaults an empty --session to the Claude session id the plugin sets,
-// so a subject resolves consistently across separate CLI invocations.
-func sessionOr(s string) string {
-	if s != "" {
-		return s
-	}
-	return os.Getenv("CLAUDE_CODE_SESSION_ID")
-}
-
-func namedOther(session string) bool {
-	return session != "" && session != os.Getenv("CLAUDE_CODE_SESSION_ID")
-}
-
-func artifactWindow(d cmd.Deps, session string) (string, int) {
-	if session != "" {
-		return session, 0
-	}
-	return sessionOr(""), d.ClaudePID()
+	return resolveScope(cwd)
 }
 
 func requireSession(d cmd.Deps, c *cobra.Command) *cobra.Command {
@@ -291,7 +267,9 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, scope, pid := sessionOr(session), mustCwd(cwd), d.ClaudePID()
+			scope := mustCwd(cwd)
+			pid := d.ClaudePID()
+			sess := sessionOr(ctx, session, scope, pid)
 			var docJSON json.RawMessage
 			var blocks []doc.Block
 			before := &sendBoard{}
@@ -331,7 +309,7 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 					}
 				}
 			}
-			res, err := cl.Start(ctx, sess, scope, pid, w, startMode(fresh, replace), namedOther(session), reopen, reask, title, docJSON)
+			res, err := cl.Start(ctx, sess, scope, pid, w, startMode(fresh, replace), namedOther(ctx, session, scope, pid), reopen, reask, title, docJSON)
 			if err != nil {
 				return err
 			}
@@ -467,7 +445,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			scope := mustCwd(cwd)
 			subjectID, port, err := cl.Resolve(ctx, sess, scope, pid)
 			if err != nil {
@@ -583,7 +561,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			scope := mustCwd(cwd)
 			subjectID, port, err := cl.Resolve(ctx, sess, scope, pid)
 			if err != nil {
@@ -665,7 +643,7 @@ func newRemoveBlockCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			rev, err := cl.RemoveBlock(ctx, sess, mustCwd(cwd), pid, w, args[0], reason, replacedBy, ownerOrder)
 			if err != nil {
 				return err
@@ -701,7 +679,7 @@ func newMoveBlockCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			rev, err := cl.MoveBlock(ctx, sess, mustCwd(cwd), pid, w, args[0], after)
 			if err != nil {
 				return err
@@ -741,7 +719,7 @@ func newReplyCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			waits, err := cl.Reply(ctx, sess, mustCwd(cwd), pid, block, re, bodyMd)
 			if err != nil {
 				return err
@@ -783,7 +761,7 @@ func newRoundCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			n, err := cl.Round(ctx, sess, mustCwd(cwd), pid, title)
 			if err != nil {
 				return err
@@ -822,7 +800,7 @@ func newRevisingCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			return cl.Revising(ctx, sess, mustCwd(cwd), pid, args, note)
 		},
 	}
@@ -853,7 +831,7 @@ func newOutcomesCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			view := ccdaemon.OutcomeFull
 			if noDoc && block == "" {
 				view = ccdaemon.OutcomeNoDoc
@@ -1160,7 +1138,7 @@ func newCloseCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			sess, pid := artifactWindow(d, session)
+			sess, pid := artifactWindow(ctx, d, session, mustCwd(cwd))
 			slug, err := cl.Close(ctx, sess, mustCwd(cwd), pid, summary)
 			if err != nil {
 				return err

@@ -131,3 +131,29 @@ func fileExists(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && !info.IsDir()
 }
+
+// WorkspacePackDirs returns pack root directories found under a workspace's
+// .cursor/components and .claude/components trees (including immediate
+// subdirectories with cc-present.toml), deduplicated and ordered so workspace
+// packs such as monorepo/.claude/components/ (standup, arch) load automatically.
+func WorkspacePackDirs(workspace string) []string {
+	if workspace == "" {
+		return nil
+	}
+	var dirs []string
+	seen := map[string]bool{}
+	for _, rel := range []string{
+		filepath.Join(".cursor", "components"),
+		filepath.Join(".claude", "components"),
+	} {
+		for _, r := range componentRoots(filepath.Join(workspace, rel)) {
+			clean := filepath.Clean(r.dir)
+			if seen[clean] {
+				continue
+			}
+			seen[clean] = true
+			dirs = append(dirs, clean)
+		}
+	}
+	return dirs
+}

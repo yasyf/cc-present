@@ -43,7 +43,9 @@ func newShowCmd(d cmd.Deps) *cobra.Command {
 				return err
 			}
 			defer func() { _ = cl.CloseSession() }()
-			res, err := cl.Start(ctx, sessionOr(session), mustCwd(cwd), d.ClaudePID(), ccdaemon.Writer{}, startMode(fresh, replace), namedOther(session), nil, ccdaemon.Reask{}, "", docJSON)
+			scope := mustCwd(cwd)
+			pid := d.ClaudePID()
+			res, err := cl.Start(ctx, sessionOr(ctx, session, scope, pid), scope, pid, ccdaemon.Writer{}, startMode(fresh, replace), namedOther(ctx, session, scope, pid), nil, ccdaemon.Reask{}, "", docJSON)
 			if err != nil {
 				return err
 			}

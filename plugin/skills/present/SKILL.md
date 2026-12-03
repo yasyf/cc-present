@@ -5,9 +5,19 @@ description: Present options, drafts, or work-in-progress to the human as a live
 
 # /present
 
-You are presenting work for human sign-off through a live web artifact. You compose a JSON document of typed blocks — cards, approvals, choices, diffs — and the human's clicks stream back to you as events while you keep working. You **never write HTML**; the blocks are the entire authoring surface. Everything is CLI calls to `cc-present` — you are a thin wrapper around it.
+You are presenting work for human sign-off through a live web artifact. You compose a JSON document of typed blocks — cards, approvals, choices, diffs — and the human's clicks stream back to you as events while you keep working. You **never write HTML**; the blocks are the entire authoring surface. Everything is CLI calls to `cc-present` (or MCP tool calls on Cursor) — you are a thin wrapper around it.
 
-Invoke it as bare `cc-present` — Claude Code (≥ 2.1.91) puts the plugin's `bin/` on the Bash tool PATH. If the command isn't found or resolves to a stale version, fall back to the absolute path `"${CLAUDE_PLUGIN_ROOT}/bin/cc-present"` (see `reference/troubleshooting.md`), which resolves and caches the version-exact binary via binrun on its first call.
+## Cursor IDE & Cloud Agents
+
+When running in **Cursor IDE**, **Cursor Cloud Agents**, or **`cursor-agent`**, route by interactivity:
+
+- **Read-only deliverables → Cursor Canvas (`WriteCanvas`).** Static reports, comparisons, timelines, diagrams, architecture maps, or any artifact that would otherwise use the read-only `display.*` pack (`display.page`, `display.compare`, `display.timeline`, `display.sequence`, `display.artifact`, `display.system`) belong in **Cursor Canvas** via `WriteCanvas`, not `cc-present` and never a raw `.html` file.
+- **Interactive multi-round boards → `cc-present`.** Whenever the human needs to approve, reject, pick options, triage rows, or leave inline feedback across rounds:
+  - **Cursor IDE:** call the `cc-present` MCP tools (`present_start`, `present_push`, `present_update_block`, `present_reply`, `present_outcomes`, `present_close`). `present_start` renders the board **inline in chat** as an MCP App (`ui://cc-present/board/<id>`) with full custom pack support (`window.CcPresent` hostApi v1 — workspace packs under `.claude/components/` and `.cursor/components/` work with zero rewrite). Every click persists straight into the shared `cc-interact` SQLite event log via app-initiated `present_interact` calls (keeping browser, iOS, and Slack mirrors in sync), and clicking Submit prefills the composer via `ui/message`.
+  - **Cursor Cloud Agents:** run `cc-present start` / `cc-present mcp` alongside the daemon + Slack DM mirror / forwarded port. `CursorCloudSteerSink` (wired automatically in `cc-present mcp`, or standalone via `cc-present steer`) reads `bcId` from `CURSOR_AGENT_SOCKET` (`/run/cursor/api.sock` `GET /v1/meta-data/agent/id`) and delivers `submit` and actionable feedback via `POST /v1/agents/{bcId}/runs` (`delivery: "steer"`).
+- **Session ID resolution (all surfaces):** `--session` → `$CC_PRESENT_SESSION_ID` → `$CLAUDE_CODE_SESSION_ID` → `$GROK_SESSION_ID` → `CURSOR_AGENT_SOCKET` `agent/id` → workspace-scoped active board.
+
+Invoke it as bare `cc-present` — Claude Code (≥ 2.1.91) puts the plugin's `bin/` on the Bash tool PATH. If the command isn't found or resolves to a stale version, fall back to the absolute path `"${CLAUDE_PLUGIN_ROOT}/bin/cc-present"` (or `"${CURSOR_PLUGIN_ROOT}/plugin/bin/cc-present"` on Cursor; see `reference/troubleshooting.md`), which resolves and caches the version-exact binary via binrun on its first call.
 
 There is **no edit gate**. An open artifact never blocks your tools: keep executing the task while the board is up, reacting to events as they arrive. Never park the session waiting for a click.
 
@@ -55,7 +65,7 @@ In Background and option bodies, a bold sentence is never a heading: use a markd
 
 **Pack blocks.** When no built-in fits, installed block packs may supply extra types. Run `cc-present pack list` to see them: each block prints as a dotted type (`example.rating`), and each pack prints the absolute path of its reference fragment — read that fragment before first use; it documents the pack's fields the way `reference/blocks.md` documents the built-ins. Compose a dotted type like any other block. `push --dry-run` validates pack blocks against their schemas too; an uninstalled dotted type fails the dry run with `pack block type "example.rating" is not installed`.
 
-**Explanations and one-off artifacts.** The plugin ships a read-only `display` pack for explaining rather than deciding; its fields are in the reference path `cc-present pack list` prints for `display`.
+**Explanations and one-off artifacts.** On **Cursor IDE and Cloud Agents**, route read-only static deliverables (`display.*` summaries, comparisons, timelines, diagrams, dashboards) natively to **Cursor Canvas (`WriteCanvas`)** instead of `cc-present`. On Claude Code (or when you need a localhost/tailnet URL), the plugin ships a read-only `display` pack for explaining rather than deciding; its fields are in the reference path `cc-present pack list` prints for `display`.
 
 - `display.page`: long-form Markdown whose ```` ```mermaid ```` fences render as diagrams.
 - `display.sequence`: one to three side-by-side panels of actors and messages, stepped in lockstep with play and pause, for an old flow next to a new one.

@@ -15,6 +15,7 @@ import { applyUrlTheme } from './theme';
 import { loadTheme } from './preferences';
 import { installHost } from './packs/host';
 import { loadPacks } from './packs/load';
+import { getClientStorage, getTransport } from './transport';
 import './domain.css';
 
 // Only the routes a native WKWebView or a parent frame loads carry ?theme; the
@@ -22,9 +23,10 @@ import './domain.css';
 const routeParams = new URLSearchParams(window.location.search);
 const isBlockRoute = routeParams.has('block') || routeParams.has('thread');
 
-// Publish the host before any pack bundle imports, then kick the load off the
-// first-paint path — placeholders swap live as bundles resolve.
+// Publish the host and transport before any pack bundle imports, then kick the
+// load off the first-paint path — placeholders swap live as bundles resolve.
 installHost();
+getTransport();
 void loadPacks();
 
 const root = document.getElementById('root');
@@ -32,7 +34,7 @@ if (!root) throw new Error('missing #root');
 
 let preferenceError: Error | null = null;
 try {
-  const theme = loadTheme();
+  const theme = loadTheme(getClientStorage());
   if (theme === 'system') {
     delete document.documentElement.dataset.theme;
   } else {

@@ -32,6 +32,7 @@ import { viewedStore } from './viewed';
 import type { ThreadEntry, ThreadProjection } from './threadFeed';
 import { interactionErrorText } from './interactionError';
 import { AFTER_ANSWER_MS, holdCard, holdWhileTyping } from './touchHold';
+import { getClientStorage, getTransport } from './transport';
 import { BoardBlocks } from './components/BoardBlocks';
 import { DocHeader } from './components/DocHeader';
 import type { DocHeaderProps } from './components/DocHeader';
@@ -58,13 +59,8 @@ import type { FocusLeadValue } from './components/focusStep';
 const CONNECT_TIMEOUT_MS = 8000;
 const ANCHOR_MS = 3000;
 
-function subjectFromPath(): string | null {
-  const match = /^\/p\/(.+)$/.exec(window.location.pathname);
-  return match && match[1] ? decodeURIComponent(match[1]) : null;
-}
-
 export function App() {
-  const subject = subjectFromPath();
+  const subject = getTransport().getInitialSubject();
   if (!subject) {
     return (
       <div className="empty-state">
@@ -75,7 +71,7 @@ export function App() {
       </div>
     );
   }
-  draftStore.scope(subject);
+  draftStore.scope(subject, getClientStorage());
   const params = new URLSearchParams(window.location.search);
   const blockId = params.get('block');
   const threadId = params.get('thread');
@@ -173,12 +169,12 @@ function PresentView({ subject }: { subject: string }) {
   useEffect(() => {
     document.title = `${unanswered ? '● ' : ''}${state.doc.title || 'cc-present'}`;
   }, [unanswered, state.doc.title]);
-  const [override, setOverride] = useState<ViewMode | null>(() => loadView(subject));
+  const [override, setOverride] = useState<ViewMode | null>(() => loadView(subject, getClientStorage()));
   const mode = resolveMode(state.doc.presentation, override, steps);
   const setView = useCallback(
     (m: ViewMode) => {
       setOverride(m);
-      saveView(subject, m);
+      saveView(subject, m, getClientStorage());
     },
     [subject],
   );
