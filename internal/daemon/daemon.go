@@ -286,7 +286,10 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
 		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d), w),
 	})
-	return warnings, seq, err
+	if err != nil {
+		return nil, 0, err
+	}
+	return warnings, seq, board.catchUp(hc.Ctx, hc.DB, subID)
 }
 
 func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Reply {
@@ -357,6 +360,9 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d), b.Writer),
 	})
 	if err != nil {
+		return errReply(err.Error())
+	}
+	if err := board.catchUp(hc.Ctx, hc.DB, sub.ID); err != nil {
 		return errReply(err.Error())
 	}
 	return okReply(result{Revision: rev, Rev: seq, URL: artifactURL(hc.HTTPPort, sub.Slug), TailnetURLs: display(hc.Ctx, sub.Slug, hc.HTTPPort), Round: round, Warnings: warnings})
