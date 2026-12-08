@@ -1,0 +1,147 @@
+{
+  "id": "ex-ui-page",
+  "type": "ui.page",
+  "title": "Queue worker rollout",
+  "summary": "The new worker passed staging load tests. Pick how traffic moves over, then inspect the target pipeline below.",
+  "glance": {
+    "tone": "warn",
+    "status": "1 decision waiting",
+    "changed": "Staging soak clean at 4x peak",
+    "next": "Pick the rollout strategy"
+  },
+  "blocks": [
+    {
+      "kind": "options",
+      "id": "pick-rollout",
+      "card": "rollout-strategy",
+      "title": "How should we roll out the queue worker?",
+      "recommended": "Canary 10%",
+      "options": [
+        {
+          "label": "Canary 10%",
+          "detail": "Route 10% of billing jobs to the new worker for 24 hours, then ramp to 100%.",
+          "cost": "1 extra deploy step"
+        },
+        {
+          "label": "Shadow traffic",
+          "detail": "Duplicate production jobs into a scratch receipts table before switching writes.",
+          "cost": "2x worker compute"
+        },
+        {
+          "label": "Full cutover",
+          "detail": "Drain the old pool and flip 100% of jobs to the new worker during the maintenance window.",
+          "cost": "Higher blast radius"
+        }
+      ]
+    },
+    {
+      "kind": "diagram",
+      "id": "worker-arch",
+      "title": "Job pipeline after cutover",
+      "caption": "Click a box to zoom into its parts, or walk a story below.",
+      "arch": {
+        "arch": 1,
+        "name": "Worker pipeline",
+        "title": "API writes to the queue before replying; worker drains into receipts",
+        "groups": [
+          { "id": "cloud", "label": "Production VPC", "kind": "zone" }
+        ],
+        "nodes": [
+          {
+            "id": "client",
+            "kind": "actor",
+            "name": "Client",
+            "role": "Submits billing jobs"
+          },
+          {
+            "id": "api",
+            "kind": "service",
+            "name": "Jobs API",
+            "role": "Validates and enqueues",
+            "group": "cloud",
+            "nodes": [
+              { "id": "ingress", "kind": "service", "name": "HTTP handler", "role": "Parses requests", "shape": "api" },
+              { "id": "guard", "kind": "service", "name": "Schema guard", "role": "Rejects invalid jobs", "shape": "guard" }
+            ]
+          },
+          {
+            "id": "queue",
+            "kind": "log",
+            "name": "Job queue",
+            "role": "Holds pending work",
+            "medium": "disk",
+            "tag": "SQS",
+            "group": "cloud",
+            "critical": true
+          },
+          {
+            "id": "worker",
+            "kind": "worker",
+            "name": "Queue worker",
+            "role": "Runs jobs and writes receipts",
+            "group": "cloud",
+            "lane": "background",
+            "nodes": [
+              { "id": "runner", "kind": "worker", "name": "Job runner", "role": "Executes one job", "shape": "pool" },
+              { "id": "retry", "kind": "worker", "name": "Retry timer", "role": "Requeues failed jobs", "shape": "timer" }
+            ]
+          },
+          {
+            "id": "receipts",
+            "kind": "store",
+            "name": "Receipts DB",
+            "role": "Records finished runs",
+            "medium": "disk",
+            "tag": "PG",
+            "group": "cloud"
+          }
+        ],
+        "edges": [
+          { "from": "client", "to": "ingress", "label": "POST /jobs" },
+          { "from": "ingress", "to": "guard", "label": "payload" },
+          { "from": "guard", "to": "queue", "label": "enqueue" },
+          { "from": "queue", "to": "runner", "kind": "async", "label": "deliver batch" },
+          { "from": "runner", "to": "receipts", "label": "write receipt" },
+          { "from": "runner", "to": "retry", "kind": "control", "label": "on error" },
+          { "from": "retry", "to": "queue", "kind": "async", "label": "requeue" }
+        ],
+        "path": {
+          "title": "Enqueue a job",
+          "steps": [
+            { "from": "client", "to": "ingress", "say": "POST /jobs" },
+            { "from": "ingress", "to": "guard", "say": "check schema" },
+            { "from": "guard", "to": "queue", "say": "append job" },
+            { "from": "ingress", "to": "client", "say": "202 Accepted", "waitsFor": 3 }
+          ]
+        },
+        "stories": [
+          {
+            "id": "drain",
+            "label": "Worker drains",
+            "title": "Happy-path execution",
+            "tone": "ok",
+            "steps": [
+              { "from": "queue", "to": "runner", "say": "pull batch" },
+              { "from": "runner", "to": "receipts", "say": "write receipt" }
+            ]
+          },
+          {
+            "id": "retry-flow",
+            "label": "Job retries",
+            "title": "Transient failure requeues",
+            "tone": "fail",
+            "steps": [
+              { "from": "queue", "to": "runner", "say": "pull job" },
+              { "from": "runner", "to": "retry", "say": "timeout", "mark": "risk" },
+              { "from": "retry", "to": "queue", "say": "requeue with backoff" }
+            ]
+          }
+        ],
+        "notes": [
+          { "on": "queue", "text": "14-day retention" },
+          { "edge": { "from": "queue", "to": "runner" }, "text": "p95 lag 180 ms" }
+        ]
+      }
+    }
+  ]
+}

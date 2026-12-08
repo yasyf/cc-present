@@ -1,0 +1,71 @@
+.ccpu-page {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  padding: 1rem 1.15rem;
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.ccpu-host {
+  min-width: 0;
+}
+
+.ccpu-host cc-page {
+  --cc-bg: var(--bg);
+  --cc-paper: var(--surface);
+  --cc-panel: var(--bg-soft);
+  --cc-ink: var(--text);
+  --cc-ink-2: var(--text);
+  --cc-muted: var(--dim);
+  --cc-line: var(--border);
+  --cc-accent: var(--accent);
+  --cc-accent-soft: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  --cc-good: var(--ok);
+  --cc-good-soft: color-mix(in srgb, var(--ok) 12%, var(--surface));
+  --cc-warn: var(--warn);
+  --cc-warn-soft: color-mix(in srgb, var(--warn) 14%, var(--surface));
+  --cc-bad: var(--danger);
+  --cc-bad-soft: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  --cc-font: var(--font-prose);
+  --cc-mono: var(--font-mono);
+  --smap-paper: var(--surface);
+  --smap-ink: var(--text);
+  --smap-line: var(--border);
+}
+
+.ccpu-disabled {
+  opacity: 0.85;
+}
+
+.ccpu-recorded {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.ccpu-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  font-size: 0.78rem;
+}
+
+.ccpu-chip-k {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--dim);
+}
+
+.ccpu-chip-v {
+  font-weight: 600;
+  color: var(--text);
+}
