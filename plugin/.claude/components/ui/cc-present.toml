@@ -1,0 +1,14 @@
+host_api = 1
+name = "ui"
+version = "0.1.0"
+description = "Interactive cc-ui pages rendered inside a board via <cc-page>, forwarding answers, batch approvals, asks, and named inputs back as pack interactions."
+entry = "dist/pack.js"
+styles = "dist/pack.css"
+reference = "reference/blocks.md"
+
+[blocks.page]
+description = "A cc-ui page document rendered with <cc-page> (decisions, arch diagrams, stories, diffs, comparisons, queues), forwarding cc-answer, cc-answers, cc-ask, and cc-input events."
+schema = "schema/page.json"
+interaction = "schema/page.interaction.json"
+optional = true
+examples = ["examples/page.json"]

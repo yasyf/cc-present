@@ -83,6 +83,8 @@ In Background and option bodies, a bold sentence is never a heading: use a markd
 
 Strikes and pin comments are optional: they never hold back "All answered", so read them from `outcomes` without waiting for them.
 
+**cc-ui pages.** The plugin ships a `ui` pack with one interactive block, `ui.page`. It renders a cc-ui page document through `<cc-page>` (decisions, `arch/v1` diagrams, stories, diffs, comparisons, and queues) and forwards `cc-answer`, `cc-answers`, `cc-ask`, and `cc-input` events as `pack.interaction`. Interactions are optional like `plan.calls` and `plan.mock`; its fields and payload shape live in the reference path `cc-present pack list` prints for `ui`.
+
 **Presenting a plan.** When the user asks for a plan, RFC, or design before you build, present it as a plan board. It opens on a Why card in their words, gives each behavior one card with one exhibit and the decision it carries, and ends on Shared and Not changing. "Present a plan" in `reference/blocks.md` has the shape, the word rules, and a skeleton.
 
 To show one HTML, SVG, or Markdown file without writing a document, run `cc-present show <file>`. It resumes this window's artifact, replaces its document, and prints the URL like `start`, but refuses to replace a board or any document that is not itself a display page; `--new` opens a fresh artifact and `--replace` closes the open one first, `--title` names it, and `--height` pins an HTML or SVG frame.

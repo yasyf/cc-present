@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cdn.jsdelivr.net/gh/yasyf/cc-present/plugin/.claude/components/display/src/arch-map.schema.json",
+  "$id": "https://yasyf.github.io/cc-ui/arch-map.schema.json",
   "title": "Architecture doc (arch/v1)",
   "description": "A system at every zoom level, as data. Nodes nest to say what each box expands into; edges, steps and notes may name nodes at any depth, and the renderer rolls them up to whatever level a reader is viewing. No positions: the renderer lays out, routes and places everything.",
   "type": "object",

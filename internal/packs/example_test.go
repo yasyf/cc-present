@@ -279,3 +279,89 @@ func TestPlanPackSchemas(t *testing.T) {
 		})
 	}
 }
+
+func TestLintUiPack(t *testing.T) {
+	src := filepath.Join("..", "..", "plugin", ".claude", "components", "ui")
+	dir := t.TempDir()
+	copyPackTree(t, src, dir)
+	writeTreeInto(t, dir, map[string]string{"dist/pack.js": "0", "dist/pack.css": ""})
+
+	p, err := Lint(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("Lint(ui pack): %v", err)
+	}
+	if p.Name != "ui" {
+		t.Errorf("pack name = %q, want %q", p.Name, "ui")
+	}
+	got := blockNames(p)
+	slices.Sort(got)
+	if want := []string{"page"}; !slices.Equal(got, want) {
+		t.Fatalf("blocks = %v, want %v", got, want)
+	}
+	for _, bt := range p.Blocks {
+		if !bt.Interactive() || !bt.Optional {
+			t.Errorf("%s interactive=%v optional=%v, want both true", bt.Name, bt.Interactive(), bt.Optional)
+		}
+	}
+}
+
+func TestUiPackSchemas(t *testing.T) {
+	src := filepath.Join("..", "..", "plugin", ".claude", "components", "ui")
+	dir := t.TempDir()
+	copyPackTree(t, src, dir)
+	writeTreeInto(t, dir, map[string]string{"dist/pack.js": "0", "dist/pack.css": ""})
+	reg := buildRegistry([]packRoot{{dir: dir, tier: tierDev}}, nil, nil, syncBuilds{ctx: t.Context()})
+	if len(reg.Dropped) != 0 {
+		t.Fatalf("dropped = %+v", reg.Dropped)
+	}
+
+	blocks := []struct {
+		name, block string
+		ok          bool
+	}{
+		{"page options", `{"id":"p","type":"ui.page","title":"Rollout","blocks":[{"kind":"options","card":"rollout","options":[{"label":"Canary"},{"label":"Full"}]}]}`, true},
+		{"page rows and headless", `{"id":"p","type":"ui.page","title":"Queue","headless":true,"rows":{"all":{"decisions":[]}},"blocks":[{"kind":"waits","scope":"all"}]}`, true},
+		{"page missing blocks", `{"id":"p","type":"ui.page","title":"Empty"}`, false},
+		{"page empty blocks", `{"id":"p","type":"ui.page","title":"Empty","blocks":[]}`, false},
+		{"page unknown kind", `{"id":"p","type":"ui.page","title":"Bad","blocks":[{"kind":"widget"}]}`, false},
+		{"page extra key", `{"id":"p","type":"ui.page","title":"Bad","extra":1,"blocks":[{"kind":"text","text":"hi"}]}`, false},
+	}
+	for _, tt := range blocks {
+		t.Run(tt.name, func(t *testing.T) {
+			var typ struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal([]byte(tt.block), &typ); err != nil {
+				t.Fatal(err)
+			}
+			err := reg.ValidateBlock(typ.Type, json.RawMessage(tt.block))
+			if (err == nil) != tt.ok {
+				t.Fatalf("ValidateBlock err = %v, want ok=%v", err, tt.ok)
+			}
+		})
+	}
+
+	interactions := []struct {
+		name, typ, payload string
+		ok                 bool
+	}{
+		{"answer", "ui.page", `{"last":{"type":"cc-answer","card":"rollout","label":"Canary 10%"},"answers":{"rollout":{"label":"Canary 10%"}}}`, true},
+		{"answer with head", "ui.page", `{"last":{"type":"cc-answer","card":"pr-1","label":"Approve","head":"abc1234"},"answers":{"pr-1":{"label":"Approve","head":"abc1234"}}}`, true},
+		{"answers batch", "ui.page", `{"last":{"type":"cc-answers","picks":[{"card":"pr-1","label":"Approve"},{"card":"pr-2","label":"Approve"}]},"answers":{"pr-1":{"label":"Approve"},"pr-2":{"label":"Approve"}}}`, true},
+		{"ask", "ui.page", `{"last":{"type":"cc-ask","text":"why canary?","about":"rollout"},"asks":[{"text":"why canary?","about":"rollout"}]}`, true},
+		{"input empty", "ui.page", `{"last":{"type":"cc-input","name":"pct","value":"","blockId":"cfg"},"inputs":{"pct":{"value":"","blockId":"cfg"}}}`, true},
+		{"missing last", "ui.page", `{"answers":{"rollout":{"label":"Canary"}}}`, false},
+		{"unknown event", "ui.page", `{"last":{"type":"cc-open","route":"/x"}}`, false},
+		{"empty picks", "ui.page", `{"last":{"type":"cc-answers","picks":[]}}`, false},
+		{"empty ask text", "ui.page", `{"last":{"type":"cc-ask","text":""}}`, false},
+		{"extra key", "ui.page", `{"last":{"type":"cc-answer","card":"c","label":"x"},"extra":true}`, false},
+	}
+	for _, tt := range interactions {
+		t.Run(tt.name, func(t *testing.T) {
+			err := reg.ValidateInteraction(tt.typ, json.RawMessage(tt.payload))
+			if (err == nil) != tt.ok {
+				t.Fatalf("ValidateInteraction err = %v, want ok=%v", err, tt.ok)
+			}
+		})
+	}
+}
