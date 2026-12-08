@@ -82,7 +82,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 			if err := ast.Prepare(); err != nil {
 				return err
 			}
-			mirrors.Store(s.DB(), &slackMirror{append: s.Append, withdraw: ccSlackCardWithdraw})
+			mirrors.Store(s.DB(), &slackMirror{append: s.Append, delete: ccSlackCardDelete})
 			s.Background(func(ctx context.Context) {
 				if err := warmBoards(ctx, s.DB()); err != nil {
 					slog.Warn("warm board cache", "err", err)
@@ -284,7 +284,7 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, w),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d), w),
 	})
 	return warnings, seq, err
 }
@@ -354,7 +354,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, b.Writer),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d), b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -540,7 +540,7 @@ func handleRemoveBlock(hc ccd.HandlerCtx) ccd.Reply {
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventBlockRemoved,
-		Payload: blockRemovedPayload(b.ID, withdrawnCopy(loc), b.Reason, b.ReplacedBy, b.Writer),
+		Payload: blockRemovedPayload(b.ID, mirroredCopy(loc.Block), b.Reason, b.ReplacedBy, b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -588,7 +588,7 @@ func handleMoveBlock(hc ccd.HandlerCtx) ccd.Reply {
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, b.Writer),
+		Payload: docReplacedPayload(raw, rev, retained, nil, b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -913,13 +913,14 @@ func artifactURL(port int, slug string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/p/%s", port, slug)
 }
 
-func docReplacedPayload(rawDoc json.RawMessage, revision int, retained []string, w Writer) json.RawMessage {
+func docReplacedPayload(rawDoc json.RawMessage, revision int, retained []string, dropped []droppedCard, w Writer) json.RawMessage {
 	return mustJSON(struct {
 		Doc      json.RawMessage `json:"doc"`
 		Revision int             `json:"revision"`
 		Retained []string        `json:"retained,omitempty"`
+		Dropped  []droppedCard   `json:"dropped,omitempty"`
 		writtenBy
-	}{rawDoc, revision, retained, by(w)})
+	}{rawDoc, revision, retained, dropped, by(w)})
 }
 
 func docRedrawnPayload(rawDoc json.RawMessage, revision int, retained []string, redrawn string, w Writer) json.RawMessage {

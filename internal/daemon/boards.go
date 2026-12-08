@@ -36,7 +36,7 @@ type reducedBoard struct {
 	events    int
 	st        state.State
 	retired   map[string]bool
-	owed      map[int64]withdrawal
+	owed      map[owedCard]withdrawal
 	settling  bool
 	snapshot  encoded
 	rounds    encoded
@@ -98,7 +98,7 @@ func (b *reducedBoard) catchUp(ctx context.Context, db *sql.DB, subID string) er
 		return err
 	}
 	if b.seq == 0 {
-		b.st, b.retired, b.owed, b.revision, b.events = state.New(), map[string]bool{}, map[int64]withdrawal{}, 0, 0
+		b.st, b.retired, b.owed, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, 0, 0
 	}
 	if err := b.st.ApplyRetiring(events, b.retired); err != nil {
 		b.seq = 0

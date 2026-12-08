@@ -111,7 +111,7 @@ func handleSlackCard(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) c
 		}
 		if seq, err = appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 			SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-			Payload: docReplacedPayload(raw, rev, nil, w),
+			Payload: docReplacedPayload(raw, rev, nil, nil, w),
 		}); err != nil {
 			return errReply(err.Error())
 		}
