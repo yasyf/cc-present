@@ -57,13 +57,19 @@ The first buries the tradeoff in a label nobody scans; the second reads at a gla
 
 ### Write a card
 
-A card is a question title, a lede, the decidable, and optional Background. The lede is the card's `summary`: at most 2 sentences, about 40 words, saying what is being decided and why it matters now. Every other content block before the first decidable or after the last, lists and tables included, collapses into a closed Background disclosure the human opens on demand, except an image, which stays on the card face; a block between two decidables stays on the card face above the next question. A card whose decision depends on content the human must read, such as a list of rules, drops the `summary`, and its first markdown block becomes the lede. Plan boards are the exception to the question title: each behavior card's title is a claim, as "Present a plan" below says.
+**A card has four parts.** The human reads the title and the lede, then decides; Background and option details wait behind a click.
 
-- Give every decidable in a multi-decision card its own `prompt`. The question goes in the prompt, never in a `record` fact or markdown; a push that leaves one out is rejected.
-- Never recap earlier rulings in prose. Put them in a `record` block in Background, one fact per ruling.
-- Never preview later cards or list the options in prose; the deck and the choice already show both.
-- Never use a bold sentence as a heading. Inside a card or an option body, use a markdown heading of 6 words or fewer; a `section` is top-level only.
-- Keep a list to 5 bullets or fewer, one line each.
+1. **Title:** asks the question the card decides in 12 words or fewer, in the form "How do the two trees stay apart on dev?". A card with nothing to decide states what it shows, such as "Nine pull requests are being fixed; none needs you", and never asks a question. Plan boards are the exception: each behavior card's title is a claim, as "Present a plan" below says.
+2. **Lede (`summary`):** at most 2 sentences and about 40 words. It says what is being decided and why it matters now. It never recaps earlier rulings, previews later cards, or lists the options in prose; the deck and the choice already show both.
+3. **Decidable:** a `choice` or an `approval`. A card with several decidables gives each one a `prompt` stating its question; a push without them is rejected. A question never lives in a `record` fact or a markdown block.
+4. **Optional Background:** holds the context before the first decidable and after the last. Context between two decidables stays on the card face, above the question it introduces. Earlier rulings the card builds on go here as one `record` block, one fact per ruling.
+
+A `summary` takes the lede slot and collapses every other content block outside the decidables, lists and tables included, into a closed Background disclosure the human opens on demand; images stay on the card face. When the decision depends on content the human must read, such as a list of rules, drop the `summary` so the card's first markdown block becomes the lede, or move that content into the options.
+
+- Quote the owner's words with obvious typos fixed. A lead markdown block runs 120 words or fewer; its evidence goes in Background.
+- Never use a bold sentence as a heading. Inside Background or an option body, use a markdown heading of 6 words or fewer; a `section` is top-level only and never goes inside a card.
+- Keep a list to 5 bullets or fewer, one line each. Put comparisons in a `table` block, not parallel paragraphs.
+- A card whose children run past ~2 screens splits into two cards.
 
 **Bad.** An agent wrote this lede for a card that decides how to build two release channels:
 
@@ -118,7 +124,9 @@ An option's row shows its `label` (the pick, ~6 words), its `hint` (the one-line
 - `tone` (`good`/`warn`/`bad`) marks only the one or two values that decide the pick, so they stand out against untoned neighbors.
 - `md` is one short sentence under the label. Most options need none.
 - `detail` holds `pros`, `cons`, and a longer `md`, opened on demand. Add it when an option needs more than its hint and facts; leave it out otherwise.
-- `visual` goes on every option of a choice or on none, and only where the picture beats a sentence. A picture shared by every option belongs in Background.
+- Recommend at most one option (`recommended: true` on a single-select choice); it renders a stamp badge, replacing the old "Recommended —" `hint` prefix. Keep the word out of the label — a recommended option whose label says "recommended" is rejected.
+- Never author an escape hatch: every choice already carries a write-in and a note thread as chrome, so don't add an "Other" option or promise a notes field. Every card and top-level block carries one Add note thread too (a top-level approval, choice, or interactive pack block keeps its own, and inside a card they share the card's). They come back in `outcomes`: a write-in as `other` on the choice, a note as `feedback` keyed to the block id.
+- `visual` goes on every option of a choice or on none, and only where the picture beats a sentence (a `diagram` for a flow that differs between options, `code` for the shape an option produces, a `chart` for magnitudes). A picture shared by every option, such as today's flow, belongs once in Background. A decision that a label and a hint settle needs no visual.
 
 A fact value written as a sentence turns the grid into a wall of text. An agent wrote this one as a single fact:
 
@@ -698,6 +706,62 @@ A condensed version of `examples/opener-board.json` — sections as tiers, one c
 ```
 
 The full 26-repo original lives at `examples/opener-board.json` in the repo; both validate with `push --dry-run`.
+
+## Worked example, end to end
+
+The user asks: "present the two release-note drafts for approval." Write this to `$DOC` in the scratchpad:
+
+```json
+{
+  "version": 1,
+  "title": "Release-note drafts",
+  "intro": "One card per draft. Approve, or leave feedback and I'll redraft live.",
+  "submit": { "label": "Send verdicts", "note": "Approved wording goes into CHANGELOG.md as-is." },
+  "blocks": [
+    {
+      "id": "card-cli",
+      "type": "card",
+      "title": "Ship the CLI section as written?",
+      "children": [
+        { "id": "cli-draft", "type": "markdown", "md": "**New:** `--dry-run` validates a document offline, no daemon required." },
+        { "id": "cli-approval", "type": "approval", "prompt": "Ship this wording?" }
+      ]
+    },
+    {
+      "id": "card-opener",
+      "type": "card",
+      "title": "Which opening line leads the notes?",
+      "mirror": false,
+      "children": [
+        { "id": "opener-choice", "type": "choice", "prompt": "Which opener?", "options": [
+          { "id": "punchy", "label": "Validate first. Ship faster.", "hint": "my pick — command form",
+            "facts": [ { "label": "frame", "value": "command" }, { "label": "words", "value": "4" } ],
+            "detail": { "pros": [ "Names the benefit, not the feature" ], "cons": [ "Says nothing about what shipped" ] } },
+          { "id": "plain", "label": "v2.1 adds offline validation.", "hint": "literal, safer",
+            "facts": [ { "label": "frame", "value": "changelog", "tone": "warn" }, { "label": "words", "value": "4" } ],
+            "detail": { "pros": [ "States the actual change" ], "cons": [ "Reads like any other release note" ] } }
+        ]},
+        { "id": "opener-approval", "type": "approval", "prompt": "Approve the selected opener?" }
+      ]
+    }
+  ]
+}
+```
+
+```bash
+cc-present push --dry-run "$DOC"     # → ok
+cc-present start --session "$CLAUDE_CODE_SESSION_ID" --doc "$DOC"
+# session: 4f3a…  /  url: http://127.0.0.1:54713/p/release-note-drafts--b6cc453c
+# tailnet: http://<machine>.<tailnet>.ts.net:<leg-port>/p/release-note-drafts--b6cc453c  /  channel: pending
+```
+
+Channel is `pending`, so arm the Monitor on `watch` and keep working. Events arrive:
+
+- `{"blockId":"opener-choice","optionIds":["punchy"],"type":"choice.selected"}` — informational. Ledger: `choice:opener-choice`. Keep working.
+- `{"blockId":"cli-approval","id":"9f2c11ab","text":"mention the exit code","type":"feedback.created"}` — reply inline (`cc-present reply --block cli-approval --re 9f2c11ab --body "Adding the exit code now."`) and upsert `card-cli` with the exit-code mention, or if a burst lands at once (say `opener-approval` rejects seconds later), optionally dispatch `cc-present:present-triage` to classify unhandled items and handle or fan out the redrafts. Ledger: `feedback:9f2c11ab`, `decision:opener-approval:rejected`.
+- `{"blockId":"opener-approval","type":"decision.created","verdict":"approved"}` — the redraft landed; no note. Informational. Ledger: `decision:opener-approval:approved`.
+- `{"revision":1,"type":"submit"}` — both cards were upserted this round, so the submit also closes round 1: they freeze read-only into the Earlier rounds drawer. Drain `outcomes`, summarize in chat ("CLI wording approved with the exit-code mention; opener: 'Validate first. Ship faster.'"), write the approved text into `CHANGELOG.md`.
+- Round 2: the exit-code mention deserves its own sign-off. `round --title "Exit-code wording"` prints `round: 2`, then upsert a fresh `card-exit-code` — the live board shows only that card, and round 1 opens from the header's "Earlier rounds (1)" entry. On `{"blockId":"exit-approval","type":"decision.created","verdict":"approved"}` and the next submit, `close --summary "Both drafts approved."` — the Monitor's `watch` prints `{"summary":"Both drafts approved.","type":"present.closed"}` and exits on its own.
 
 ## Board templates
 
