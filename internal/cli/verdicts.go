@@ -22,7 +22,51 @@ func newVerdictCmd(d cmd.Deps) *cobra.Command {
 		Short: "Import, carry, move, or copy the human's recorded verdicts",
 		Args:  cobra.NoArgs,
 	}
-	c.AddCommand(newVerdictImportCmd(d), newVerdictCarryCmd(d), newVerdictMoveCmd(d, false), newVerdictMoveCmd(d, true))
+	c.AddCommand(newVerdictRecordCmd(d), newVerdictImportCmd(d), newVerdictCarryCmd(d), newVerdictMoveCmd(d, false), newVerdictMoveCmd(d, true))
+	return c
+}
+
+func newVerdictRecordCmd(d cmd.Deps) *cobra.Command {
+	var session, cwd, block, row, verdict, note string
+	c := &cobra.Command{
+		Use:   "record",
+		Short: "Record a verdict the human gave off the board, in chat or a thread, as their answer",
+		Long: `Records the human's verdict on a triage row (--row names the item) or an
+approval block, with --note carrying any amendment in their words. It lands as
+the human's own interaction, the same as a tap on the board, so every mirror
+converges: a card synced with Slack is edited in place to show the row or the
+question resolved.`,
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if block == "" || verdict == "" {
+				return errors.New("verdict record requires --block and --verdict")
+			}
+			it := map[string]any{"type": "decision.created", "blockId": block, "verdict": verdict, "note": note}
+			if row != "" {
+				it = map[string]any{"type": "triage.decided", "blockId": block, "verdicts": map[string]any{row: map[string]string{"verdict": verdict, "note": note}}}
+			}
+			raw, err := json.Marshal(it)
+			if err != nil {
+				return err
+			}
+			cl, sess, pid, done, err := verdictClient(c, d, session)
+			if err != nil {
+				return err
+			}
+			defer done()
+			res, err := cl.Interact(c.Context(), sess, mustCwd(cwd), pid, "", "", raw)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(c.OutOrStdout(), "recorded: %s rev=%d\n", strings.TrimSuffix(block+"/"+row, "/"), res.Seq)
+			return nil
+		},
+	}
+	c.Flags().StringVar(&block, "block", "", "triage or approval block id")
+	c.Flags().StringVar(&row, "row", "", "triage item id; omit for an approval block")
+	c.Flags().StringVar(&verdict, "verdict", "", `"approved" or "rejected"`)
+	c.Flags().StringVar(&note, "note", "", "the human's amendment, in their words")
+	verdictFlags(c, &session, &cwd)
 	return c
 }
 
