@@ -634,7 +634,7 @@ func TestARecordedVerdictRedrawsItsSlackRowWithTheAmendment(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the Slack card never redrew after the recorded verdict")
 	}
-	if slices.ContainsFunc(card.Rows, func(r slackcards.Row) bool { return r.ID == "tr:mbp-1" }) || !strings.Contains(card.Body, "*MacBook* · Approved on ") || !strings.Contains(card.Body, ": only the work laptop") {
+	if slices.ContainsFunc(card.Rows, func(r slackcards.Row) bool { return r.ID == "tr:mbp-1" }) || !strings.Contains(card.Body, "*MacBook* · Approved: only the work laptop") {
 		t.Fatalf("card = %+v, want the MacBook row resolved as approved with its amendment", card)
 	}
 }
