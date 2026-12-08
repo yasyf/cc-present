@@ -13,7 +13,7 @@ interface Reply {
   result?: { result?: { value?: unknown }; exceptionDetails?: unknown };
 }
 
-const root = new URL('..', import.meta.url).pathname;
+const root = new URL('../..', import.meta.url).pathname;
 const fixtures = ['examples/system.json', 'scripts/fixtures/tiny.json', 'scripts/fixtures/storage.json', 'scripts/fixtures/web.json', 'scripts/fixtures/dense.json', 'scripts/fixtures/sessions.json', 'scripts/fixtures/queue.json', 'examples/system.json&skin=clean', 'scripts/fixtures/storage.json&skin=clean', 'scripts/fixtures/arch-shop.json'];
 const sizes: [number, number][] = [
   [1440, 900],
@@ -93,7 +93,7 @@ for (const [width, height] of sizes) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 900 });
   for (const fixture of fixtures.filter((f) => !only.length || only.some((o) => f.includes(o)))) {
     const where = `${fixture.split('/').pop()?.replace('.json', '')} ${width}x${height}`;
-    await send('Page.navigate', { url: `http://127.0.0.1:${server.port}/scripts/board.html?f=${fixture}` });
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.port}/display/scripts/board.html?f=${fixture}` });
     let ready = false;
     for (let i = 0; i < 150 && !ready; i++) {
       await sleep(100);
@@ -112,7 +112,7 @@ for (const [width, height] of sizes) {
   }
 }
 
-for (const e of errors) console.log(`::error file=plugin/.claude/components/display/src/system-map.js::${e}`);
+for (const e of errors) console.log(`::error file=plugin/.claude/components/vendor/cc-ui@v0.2.0/system-map.js::${e}`);
 ws.close();
 await server.stop(true);
 process.exit(errors.length ? 1 : 0);
