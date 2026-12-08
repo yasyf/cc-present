@@ -614,6 +614,31 @@ func TestABoardTapOnATriageCardRedrawsItsSlackRows(t *testing.T) {
 	}
 }
 
+func TestARecordedVerdictRedrawsItsSlackRowWithTheAmendment(t *testing.T) {
+	calls := make(chan slackcards.StatusCard, 1)
+	h := newRestHarnessWith(t, triageCardDoc, emptyPackLoader(t))
+	h.rs.postGroup = func(_ context.Context, _, _ string, card slackcards.StatusCard) (string, error) {
+		calls <- card
+		return slackPermalink, nil
+	}
+	it := `{"type":"triage.decided","blockId":"tr","verdicts":{"mbp-1":{"verdict":"approved","note":"only the work laptop"}}}`
+	if r := h.rs.handleControlInteract(t.Context(), ccd.HandlerCtx{Ctx: t.Context(), Env: ccd.Envelope{Body: mustJSON(body{ID: "board--abcd0000", Interaction: json.RawMessage(it)})}}); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if got := h.reduce(t).Interactions.Triage["tr"]["mbp-1"]; got.Verdict != "approved" || got.Note != "only the work laptop" {
+		t.Fatalf("verdict = %+v, want approved with the amendment", got)
+	}
+	var card slackcards.StatusCard
+	select {
+	case card = <-calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Slack card never redrew after the recorded verdict")
+	}
+	if slices.ContainsFunc(card.Rows, func(r slackcards.Row) bool { return r.ID == "tr:mbp-1" }) || !strings.Contains(card.Body, "*MacBook* · Approved: only the work laptop") {
+		t.Fatalf("card = %+v, want the MacBook row resolved as approved with its amendment", card)
+	}
+}
+
 func TestABoundPRGroupsBlockKeepsItsThreadUntilAPushUnbindsIt(t *testing.T) {
 	const thread = "1792842193.708029"
 	withSlack := func(slack string) string {

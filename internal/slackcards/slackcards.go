@@ -734,7 +734,7 @@ func verdictLine(d state.Decision, rejected string) string {
 	if at, err := time.Parse(time.RFC3339, d.At); err == nil {
 		word += " on " + at.Local().Format("Jan 2 3:04 PM")
 	}
-	if d.Note != "" && d.Verdict != "approved" {
+	if d.Note != "" {
 		word += ": " + mrkdwn(d.Note)
 	}
 	return word
