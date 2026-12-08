@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A card that leaves the board leaves Slack too. `remove-block`, and a push that drops a card, delete its Slack card with `cc-slack card-delete`, answered or open, a triage card included, and with it every page the card was split into, such as "2 of 3" and "3 of 3". Before, only an open question card was withdrawn, in place, so an answered or triage card stayed in the DM, and a split card's later pages stayed even after its first was deleted by hand.
+
 ### Changed
 
 - On cc-interact v0.45.0. An upgrade of the cc-present daemon gets the budget cc-interact derives from the daemon's shutdown grace plus its boot allowance, where it used to get a flat 30 s, and holds its turn until the new daemon is Ready. A command whose deadline cannot cover that budget runs against the daemon already serving instead of starting the upgrade. A cc-present older than the newest one already placed no longer installs itself when it finds no daemon running.

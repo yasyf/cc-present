@@ -110,7 +110,7 @@ func newRestHarnessWith(t *testing.T, docJSON string, loader *packs.Loader) *res
 	}
 	if _, err := cc.AppendEvent(context.Background(), &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: injectIdentity(EventDocReplaced, docReplacedPayload(json.RawMessage(docJSON), 1, nil, Writer{})),
+		Payload: injectIdentity(EventDocReplaced, docReplacedPayload(json.RawMessage(docJSON), 1, nil, nil, Writer{})),
 	}); err != nil {
 		t.Fatalf("seed doc: %v", err)
 	}
