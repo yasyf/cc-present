@@ -3,36 +3,36 @@
   "schema": 1,
   "name": "cc-present",
   "kind": "release-binary",
-  "version": {"static": "0.62.5"},
+  "version": {"static": "0.62.6"},
   "platforms": {
     "macos-aarch64": {
-      "size": 9416081,
+      "size": 9418831,
       "hash": "sha256",
-      "digest": "32764a108febd5ca5eced29fb30bfa5c18404845c750374c912dbf5d7c5a6016",
+      "digest": "fcf003e30f6feb780a3ed1020a67cb2d7d17003272b27a8fe3941ed5e70d71ad",
       "format": "tar.gz",
       "path": "cc-present",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.5", "name": "cc-present_0.62.5_darwin_arm64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.6", "name": "cc-present_0.62.6_darwin_arm64.tar.gz"}
       ]
     },
     "macos-x86_64": {
-      "size": 10009591,
+      "size": 10010708,
       "hash": "sha256",
-      "digest": "c3ce89a62e99a9c386862983d4385a511f62142383197313ad7360ec12e50281",
+      "digest": "768e36882f78b8d33759146bb9eca59e1d02b464ead27a3f3df599bc361ccf29",
       "format": "tar.gz",
       "path": "cc-present",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.5", "name": "cc-present_0.62.5_darwin_amd64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.6", "name": "cc-present_0.62.6_darwin_amd64.tar.gz"}
       ]
     },
     "linux-x86_64": {
-      "size": 9716252,
+      "size": 9716152,
       "hash": "sha256",
-      "digest": "f8a7ecd3924681723276bdecd1f5daca9abbe29089f3ebfbd07e678166ba4336",
+      "digest": "260b9e1a7af8d6f6fde3b755201c0b3b9f925256235833b412c8a317b02def24",
       "format": "tar.gz",
       "path": "cc-present",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.5", "name": "cc-present_0.62.5_linux_amd64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.6", "name": "cc-present_0.62.6_linux_amd64.tar.gz"}
       ]
     }
   }
