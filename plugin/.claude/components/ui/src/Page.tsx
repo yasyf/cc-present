@@ -22,7 +22,7 @@ interface PageBlock extends PageDoc {
 
 const EMPTY_ROWS: RowsMap = {};
 
-// portal mounts a host React element into a light-DOM node inside <cc-page>'s shadow root.
+// portal mounts a host React element into a light-DOM child of <cc-page>, projected into its figure.
 function portal(children: ReactNode, container: HTMLElement, key: string): ReactNode {
   return window.CcPresent!.reactDom.createPortal(children, container, key) as ReactNode;
 }
@@ -57,7 +57,8 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
   const headlessRef = useRef(headless);
   const mountedDocRef = useRef<PageDoc | null>(null);
   const mountedRowsRef = useRef<RowsMap | null>(null);
-  const slotsRef = useRef(new Map<string, HTMLElement>());
+  const slotsRef = useRef(new Map<string, { host: HTMLElement; slot: HTMLSlotElement }>());
+  const pruneRef = useRef(() => {});
   const [visuals, setVisuals] = useState<Visual[]>([]);
 
   submitRef.current = submit;
@@ -76,38 +77,47 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
     if (!host) return;
     const el = document.createElement('cc-page') as CcPage;
     const slots = slotsRef.current;
-    // cc-ui hands every mermaid diagram's <figure> to the host after each render. One slot per
-    // diagram key survives cc-ui's DOM patch, so the board's DiagramView keeps its drawn SVG
-    // across row updates; DOT sources keep cc-ui's code block.
+    // cc-ui hands every mermaid diagram's <figure> to the host after each render. Each diagram
+    // key gets a light-DOM host inside <cc-page>, projected into the figure through a named
+    // <slot>, as cc-ui does for hosted cards. cc-ui's DOM patch may drop and re-add the <slot>,
+    // but the host never leaves the document, so an open Expand dialog stays modal and the
+    // board's diagram CSS reaches it. DOT sources keep cc-ui's code block.
     const prune = () => {
-      const isLive = (v: Visual) => v.slot.getRootNode() === el.shadowRoot;
-      for (const [key, slot] of slots) if (slot.getRootNode() !== el.shadowRoot) slots.delete(key);
-      setVisuals((prev) => liveVisuals(prev, isLive));
+      for (const [key, s] of slots) {
+        if (s.slot.getRootNode() === el.shadowRoot) continue;
+        s.host.remove();
+        slots.delete(key);
+      }
+      setVisuals((prev) => liveVisuals(prev, (v) => slots.get(v.key)?.host === v.host));
     };
     const drawVisual: VisualRenderer = (fig, format, source) => {
       const key = fig.dataset.ccVisualKey;
       if (format !== 'mermaid' || !key) return false;
-      let slot = slots.get(key);
-      if (!slot) {
-        // A tag cc-ui never draws, so its DOM patch cannot reuse the slot for its code block.
-        slot = document.createElement('ccpu-visual');
-        slot.dataset.preserve = '';
-        slot.style.display = 'block';
-        slot.style.minWidth = '0';
-        slots.set(key, slot);
+      let s = slots.get(key);
+      if (!s) {
+        const host = document.createElement('div');
+        host.slot = `ccpu-visual-${key}`;
+        host.style.display = 'block';
+        host.style.minWidth = '0';
+        el.appendChild(host);
+        const slot = document.createElement('slot');
+        slot.name = host.slot;
+        s = { host, slot };
+        slots.set(key, s);
       }
       for (const child of Array.from(fig.children)) {
-        if (child !== slot && child.tagName !== 'FIGCAPTION') child.remove();
+        if (child !== s.slot && child.tagName !== 'FIGCAPTION') child.remove();
       }
-      if (fig.firstElementChild !== slot) fig.prepend(slot);
-      setVisuals((prev) => upsertVisual(prev, { key, source, slot }));
-      queueMicrotask(prune);
+      if (fig.firstElementChild !== s.slot) fig.prepend(s.slot);
+      setVisuals((prev) => upsertVisual(prev, { key, source, host: s.host }));
       return true;
     };
+    pruneRef.current = prune;
     el.visualRenderer = drawVisual;
     el.toggleAttribute('headless', headlessRef.current);
     el.rows = rowsRef.current;
     el.doc = docRef.current;
+    prune();
     mountedRowsRef.current = rowsRef.current;
     mountedDocRef.current = docRef.current;
 
@@ -127,9 +137,10 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
 
     return () => {
       for (const name of PAGE_EVENTS) el.removeEventListener(name, onEvent);
-      el.visualRenderer = null;
       el.remove();
+      for (const s of slots.values()) s.host.remove();
       slots.clear();
+      pruneRef.current = () => {};
       setVisuals([]);
       elRef.current = null;
       mountedDocRef.current = null;
@@ -145,6 +156,7 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
     if (elRef.current && mountedRowsRef.current !== effectiveRows) {
       mountedRowsRef.current = effectiveRows;
       elRef.current.rows = effectiveRows;
+      pruneRef.current();
     }
   }, [effectiveRows]);
 
@@ -152,8 +164,12 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
     if (elRef.current && mountedDocRef.current !== doc) {
       mountedDocRef.current = doc;
       elRef.current.doc = doc;
+      pruneRef.current();
     }
   }, [doc]);
+
+  // Memoized so a rows update re-renders <cc-page> but leaves each DiagramView untouched.
+  const diagrams = useMemo(() => visuals.map((v) => portal(<DiagramView source={v.source} />, v.host, v.key)), [visuals]);
 
   const answerEntries = current?.answers ? Object.entries(current.answers) : [];
   const asks = current?.asks ?? [];
@@ -163,7 +179,7 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
   return (
     <section className={disabled ? 'ccpu-page ccpu-disabled' : 'ccpu-page'}>
       <div className="ccpu-host" ref={hostRef} />
-      {visuals.map((v) => portal(<DiagramView source={v.source} />, v.slot, v.key))}
+      {diagrams}
       {hasRecorded && (
         <div className="ccpu-recorded" role="status">
           {answerEntries.map(([card, ans]) => (

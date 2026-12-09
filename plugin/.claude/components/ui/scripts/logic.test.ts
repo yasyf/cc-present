@@ -116,25 +116,25 @@ describe('applyAnswersToRows', () => {
 });
 
 describe('visuals', () => {
-  const slot = (name: string) => ({ name }) as unknown as HTMLElement;
+  const host = (name: string) => ({ name }) as unknown as HTMLElement;
 
   test('upsertVisual adds, replaces on change, and keeps identity when unchanged', () => {
-    const a = slot('a');
-    const one = upsertVisual([], { key: 'k1', source: 'graph LR', slot: a });
-    expect(one).toEqual([{ key: 'k1', source: 'graph LR', slot: a }]);
-    expect(upsertVisual(one, { key: 'k1', source: 'graph LR', slot: a })).toBe(one);
-    expect(upsertVisual(one, { key: 'k1', source: 'graph TD', slot: a })).toEqual([{ key: 'k1', source: 'graph TD', slot: a }]);
-    expect(upsertVisual(one, { key: 'k2', source: 'graph TD', slot: slot('b') })).toHaveLength(2);
+    const a = host('a');
+    const one = upsertVisual([], { key: 'k1', source: 'graph LR', host: a });
+    expect(one).toEqual([{ key: 'k1', source: 'graph LR', host: a }]);
+    expect(upsertVisual(one, { key: 'k1', source: 'graph LR', host: a })).toBe(one);
+    expect(upsertVisual(one, { key: 'k1', source: 'graph TD', host: a })).toEqual([{ key: 'k1', source: 'graph TD', host: a }]);
+    expect(upsertVisual(one, { key: 'k2', source: 'graph TD', host: host('b') })).toHaveLength(2);
   });
 
-  test('liveVisuals drops dead slots and keeps identity when all live', () => {
-    const live = slot('live');
+  test('liveVisuals drops dead hosts and keeps identity when all live', () => {
+    const live = host('live');
     const list: Visual[] = [
-      { key: 'k1', source: 'a', slot: live },
-      { key: 'k2', source: 'b', slot: slot('dead') },
+      { key: 'k1', source: 'a', host: live },
+      { key: 'k2', source: 'b', host: host('dead') },
     ];
     expect(liveVisuals(list, () => true)).toBe(list);
-    expect(liveVisuals(list, (v) => v.slot === live).map((v) => v.key)).toEqual(['k1']);
+    expect(liveVisuals(list, (v) => v.host === live).map((v) => v.key)).toEqual(['k1']);
   });
 });
 
