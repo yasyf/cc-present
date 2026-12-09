@@ -3,36 +3,36 @@
   "schema": 1,
   "name": "cc-present",
   "kind": "release-binary",
-  "version": {"static": "0.62.1"},
+  "version": {"static": "0.62.2"},
   "platforms": {
     "macos-aarch64": {
       "size": 9416011,
       "hash": "sha256",
-      "digest": "ec848e08aa24bcb198230d8308271a959ba704a8f4e6d466353e8b56c7d9dc4c",
+      "digest": "a36d2c8db69afddfec1896a09ac7d7653834484e7896f05931e3422fcf3ca96b",
       "format": "tar.gz",
       "path": "cc-present",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.1", "name": "cc-present_0.62.1_darwin_arm64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.2", "name": "cc-present_0.62.2_darwin_arm64.tar.gz"}
       ]
     },
     "macos-x86_64": {
-      "size": 10009544,
+      "size": 10009530,
       "hash": "sha256",
-      "digest": "71fa60bbfbbf012d2c7885ebf9e69f956b3850f4c91bc160a07f9d9fa967e3a2",
+      "digest": "d5fca72f4c8426a3a495dfeb4948811d94a7facb652f9d24cb7b5d47510a97da",
       "format": "tar.gz",
       "path": "cc-present",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.1", "name": "cc-present_0.62.1_darwin_amd64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.2", "name": "cc-present_0.62.2_darwin_amd64.tar.gz"}
       ]
     },
     "linux-x86_64": {
-      "size": 9716194,
+      "size": 9716198,
       "hash": "sha256",
-      "digest": "2df1fe46548968dc3208c650f7bb7642d1bce22864231b316968e8536e75014f",
+      "digest": "be84852681a8bd7e73818b3629fad292d6a992808ee79762ddaca480eefbab05",
       "format": "tar.gz",
       "path": "cc-present",
       "providers": [
-        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.1", "name": "cc-present_0.62.1_linux_amd64.tar.gz"}
+        {"type": "github-release", "repo": "yasyf/cc-present", "tag": "v0.62.2", "name": "cc-present_0.62.2_linux_amd64.tar.gz"}
       ]
     }
   }
