@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { PackComponentProps } from './host/present';
-import { defineCcPage } from '../../vendor/cc-ui@v0.2.0/cc-page.js';
-import type { CcPage, PageDoc, RowsMap } from '../../vendor/cc-ui@v0.2.0/cc-page.js';
+import { defineCcPage } from 'cc-ui';
+import type { CcPage, PageDoc, RowsMap } from 'cc-ui';
 import { applyAnswersToRows, isDuplicateInput, PAGE_EVENTS, parsePageEvent, reduceInteraction } from './logic';
 import type { PageInteraction } from './logic';
 

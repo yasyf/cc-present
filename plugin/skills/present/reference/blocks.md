@@ -66,7 +66,7 @@ The first buries the tradeoff in a label nobody scans; the second reads at a gla
 
 A `summary` takes the lede slot and collapses every other content block outside the decidables, lists and tables included, into a closed Background disclosure the human opens on demand; images stay on the card face. When the decision depends on content the human must read, such as a list of rules, drop the `summary` so the card's first markdown block becomes the lede, or move that content into the options.
 
-- Quote the owner's words with obvious typos fixed. A lead markdown block runs 120 words or fewer; its evidence goes in Background.
+- Quote the user's words with obvious typos fixed. A lead markdown block runs 120 words or fewer; its evidence goes in Background.
 - Never use a bold sentence as a heading. Inside Background or an option body, use a markdown heading of 6 words or fewer; a `section` is top-level only and never goes inside a card.
 - Keep a list to 5 bullets or fewer, one line each. Put comparisons in a `table` block, not parallel paragraphs.
 - A card whose children run past ~2 screens splits into two cards.
@@ -951,9 +951,9 @@ A pack block composes like any other leaf, at the top level or inside a card:
 The cc-present plugin ships four packs:
 
 - `pr` (`pr.card`, `pr.diff`, `pr.commits`): put a GitHub pull request, an excerpt of its diff, and its commit subjects on a board, resolved from `gh` by the pack's `scripts/resolve.ts` before push.
-- `display` (`display.page`, `display.sequence`, `display.timeline`, `display.compare`, `display.artifact`, `display.designdoc`, `display.system`): read-only explanation blocks, including hand-drawn system maps backed by vendored `cc-ui@v0.2.0`.
+- `display` (`display.page`, `display.sequence`, `display.timeline`, `display.compare`, `display.artifact`, `display.designdoc`, `display.system`): read-only explanation blocks, including hand-drawn system maps backed by the `cc-ui` v0.3.0 package.
 - `plan` (`plan.calls`, `plan.machine`, `plan.mock`): exhibits for plan boards with optional row strikes and pin comments.
-- `ui` (`ui.page`): interactive cc-ui page documents rendered with `<cc-page>` from vendored `cc-ui@v0.2.0`, forwarding `cc-answer`, `cc-answers`, `cc-ask`, and `cc-input` as `pack.interaction`.
+- `ui` (`ui.page`): interactive cc-ui page documents rendered with `<cc-page>` from the `cc-ui` v0.3.0 package, forwarding `cc-answer`, `cc-answers`, `cc-ask`, and `cc-input` as `pack.interaction`.
 
 Each pack's reference fragment documents its fields and interaction payload.
 

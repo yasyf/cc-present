@@ -1,7 +1,7 @@
 # Architecture docs (arch/v1)
 
 An architecture doc describes a system at every zoom level as one JSON file.
-The renderer, `../vendor/cc-ui@v0.2.0/arch-map.js`, draws it as a map a reader can zoom into: the
+The renderer, `cc-ui/arch-map`, draws it as a map a reader can zoom into: the
 top level shows the main systems, and each box opens into the components it is
 made of, as deep as the doc goes. Lines carry labels, sticky notes carry the key
 numbers, and the main path is numbered at every level it crosses.
@@ -9,7 +9,7 @@ numbers, and the main path is numbered at every level it crosses.
 The file holds no positions. You write what exists and what connects to what,
 and the renderer lays out boxes, routes lines and places labels. The same file
 reads as data: stable ids, nesting for detail, and `toMarkdown` prints it
-as an outline. The schema is `../vendor/cc-ui@v0.2.0/arch-map.schema.json`.
+as an outline. The schema is `cc-ui/arch-map/schema`.
 
 ## Write one
 
@@ -95,7 +95,7 @@ of an edge the doc draws.
 ## Rendering
 
 ```js
-import { mount, toMarkdown, validate } from "../vendor/cc-ui@v0.2.0/arch-map.js";
+import { mount, toMarkdown, validate } from "cc-ui/arch-map";
 
 const handle = mount(host, doc, { onState: (view) => save(view) });
 handle.show({ focus: "api", block: "orders" });

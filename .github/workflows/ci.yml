@@ -52,7 +52,7 @@ jobs:
           # the display-change probe below diffs against.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # The board check (headless Chrome, 10 fixtures x 4 viewports) is ~40%
-      # of this job. It renders only the display pack and the vendored cc-ui it
+      # of this job. It renders only the display pack and the cc-ui package it
       # imports, so a PR runs it only when it touches those; weekly and
       # dispatched runs always do.
       - name: Probe display-pack changes
@@ -60,7 +60,7 @@ jobs:
         run: |
           if [ "${GITHUB_EVENT_NAME}" != pull_request ] ||
             git diff --name-only HEAD^1 HEAD |
-            grep -qE '^(plugin/\.claude/components/(display|vendor)/|\.github/workflows/ci\.yml$)'; then
+            grep -qE '^(plugin/\.claude/components/display/|\.github/workflows/ci\.yml$)'; then
             echo "board=true" >> "$GITHUB_OUTPUT"
           else
             echo "board=false" >> "$GITHUB_OUTPUT"

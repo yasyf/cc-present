@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { validate as validateArch } from '../../vendor/cc-ui@v0.2.0/arch-map.js';
-import type { RowsMap } from '../../vendor/cc-ui@v0.2.0/cc-page.js';
-import vendorSchema from '../../vendor/cc-ui@v0.2.0/page.schema.json';
+import { validate as validateArch } from 'cc-ui/arch-map';
+import type { RowsMap } from 'cc-ui';
+import ccUiSchema from 'cc-ui/schema';
 import example from '../examples/page.json';
 import packSchema from '../schema/page.json';
 import { applyAnswersToRows, isDuplicateInput, parsePageEvent, reduceInteraction } from '../src/logic';
@@ -103,7 +103,7 @@ describe('applyAnswersToRows', () => {
   test('overlays recorded answers onto decision and pr rows', () => {
     const rows: RowsMap = {
       all: {
-        decisions: [{ id: 'd1', card: 'rollout', title: 'Rollout' }],
+        decisions: [{ id: 'd1', card: 'rollout', title: 'Rollout', options: ['Canary 10%'] }],
         prs: [{ id: 'p1', title: 'PR 1' }],
       },
     };
@@ -115,12 +115,21 @@ describe('applyAnswersToRows', () => {
 });
 
 describe('schema and example', () => {
-  test('pack schema matches vendored cc-ui page.schema.json defs', () => {
-    expect(packSchema.$defs).toEqual(vendorSchema.$defs);
-    expect(packSchema.properties.title).toEqual(vendorSchema.properties.title);
-    expect(packSchema.properties.summary).toEqual(vendorSchema.properties.summary);
-    expect(packSchema.properties.glance).toEqual(vendorSchema.properties.glance);
-    expect(packSchema.properties.blocks).toEqual(vendorSchema.properties.blocks);
+  test('pack schema is cc-ui page.schema.json plus the block wrapper', () => {
+    const { $id: _, title: __, ...page } = ccUiSchema;
+    expect(packSchema).toEqual({
+      ...page,
+      title: 'ui.page',
+      description: 'A cc-ui page document rendered via <cc-page>.',
+      required: ['id', 'type', ...page.required],
+      properties: {
+        id: { type: 'string', minLength: 1 },
+        type: { const: 'ui.page' },
+        ...page.properties,
+        rows: { type: 'object', additionalProperties: { type: 'object' } },
+        headless: { type: 'boolean' },
+      },
+    });
   });
 
   test('example includes an interactive decision and valid arch diagram', () => {

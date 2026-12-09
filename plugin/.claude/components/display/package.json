@@ -17,6 +17,7 @@
     "vite": "^7"
   },
   "dependencies": {
+    "cc-ui": "github:yasyf/cc-ui#v0.3.0",
     "roughjs": "4.6.6"
   }
 }

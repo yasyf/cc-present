@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import example from '../examples/system.json';
 import { artifactDocument, isTimestamp, locateDesignDoc, panelProblems, splitMermaid, stepCount, wrapLabel } from '../src/logic';
-import { validate } from '../../vendor/cc-ui@v0.2.0/system-map.js';
-import type { SystemMap } from '../../vendor/cc-ui@v0.2.0/system-map.js';
+import { validate } from 'cc-ui/system-map';
+import type { SystemMap } from 'cc-ui/system-map';
 import dense from './fixtures/dense.json';
 import sessions from './fixtures/sessions.json';
 import storage from './fixtures/storage.json';
