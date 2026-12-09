@@ -80,6 +80,7 @@ jobs:
           name: block-snapshots
           path: ${{ runner.temp }}/block-snapshots
           if-no-files-found: warn
+          retention-days: 3
       - name: Test (iOS Simulator)
         run: >
           xcodebuild test
