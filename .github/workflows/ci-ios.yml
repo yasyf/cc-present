@@ -1,32 +1,49 @@
 name: CI (iOS)
 
+# macOS minutes bill 10x, so the iOS suite runs weekly and on demand, never
+# per PR or per push. Dispatch it on a branch before merging an ios/ change.
 on:
-  push:
-    branches: [main, "owner-apps/**"]
-    paths:
-      - "ios/**"
-      - "Package.swift"
-      - ".github/workflows/ci-ios.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "ios/**"
-      - "Package.swift"
-      - ".github/workflows/ci-ios.yml"
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
-# One job, not a matrix: everything needs the same macOS runner, and macOS
+# One macOS job, not a matrix: everything needs the same macOS runner, and macOS
 # minutes bill 10x. xcode-27 is pinned (not macos-latest) because that image
 # ships Xcode 27 — the toolchain and iOS SDK this app targets.
 jobs:
+  # A weekly run over an unchanged app only re-proves last week's verdict, and
+  # TestFlight's weekly archive already compiles it, so the scheduled macOS
+  # job runs only when the app changed in the last 8 days. Dispatch always runs.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      ios: ${{ steps.probe.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Probe app changes since last week
+        id: probe
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" != schedule ] ||
+            [ -n "$(git log --since='8 days ago' --format=%H -- ios Package.swift .github/workflows/ci-ios.yml)" ]; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ios=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27
     timeout-minutes: 25
     steps:

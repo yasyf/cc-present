@@ -32,7 +32,7 @@ jobs:
   descriptor:
     needs: release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
     permissions:
       actions: write
       contents: write
@@ -82,10 +82,17 @@ jobs:
         env:
           COMMIT: ${{ steps.commit.outputs.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # The sync commit changes only the descriptor and manifest, and its
+        # code already passed the PR's full suite, so CI re-checks just the
+        # descriptor gate (plus govulncheck) instead of the whole suite.
         run: |
           for workflow in ci.yml guides.yml; do
+            inputs="$(jq -n --arg commit "$COMMIT" '{commit: $commit}')"
+            if [ "$workflow" = ci.yml ]; then
+              inputs="$(jq '. + {scope: "descriptor"}' <<<"$inputs")"
+            fi
             response="$(
-              jq -n --arg commit "$COMMIT" '{ref: "main", inputs: {commit: $commit}}' |
+              jq -n --argjson inputs "$inputs" '{ref: "main", inputs: $inputs}' |
                 gh api --method POST \
                   -H "X-GitHub-Api-Version: 2026-03-10" \
                   "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" \
