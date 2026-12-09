@@ -1,31 +1,45 @@
 name: CI
 
+# Every change lands through a PR, so the pull_request run is the one full
+# suite per merge; there is no push trigger to re-run it on main. Release-bot
+# commits (the binrun descriptor sync) never fire push events anyway: the
+# release workflow dispatches this one with scope=descriptor, which re-checks
+# only what that commit changes. macOS legs run weekly and on demand, never per
+# PR; the Linux leg cross-checks the darwin build on every PR.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '17 9 * * 1'
   workflow_dispatch:
     inputs:
       commit:
         description: Exact commit to validate
         required: true
         type: string
+      scope:
+        description: full runs every job (macOS included); descriptor runs only the descriptor gate and govulncheck
+        required: false
+        default: full
+        type: choice
+        options: [full, descriptor]
 
-# PRs only: cancel-in-progress on main kills a slow run mid-flight and leaves
-# the commit with no CI verdict.
+# Dispatches key on the commit so two release follow-ons never cancel each
+# other, and a dispatched run is never cancelled mid-flight: it is that
+# commit's only CI verdict.
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', inputs.commit) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', inputs.commit) || '' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
-# Timeouts kill a wedged test in minutes instead of GitHub's 6-hour cap.
 jobs:
   test:
+    if: inputs.scope != 'descriptor'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # ~2x the 4-5 min this job takes on either OS.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +48,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.commit || github.sha }}
+          # A PR checks out its merge commit; depth 2 brings the base parent
+          # the display-change probe below diffs against.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      # The board check (headless Chrome, 10 fixtures x 4 viewports) is ~40%
+      # of this job. It renders only the display pack and the vendored cc-ui it
+      # imports, so a PR runs it only when it touches those; weekly and
+      # dispatched runs always do.
+      - name: Probe display-pack changes
+        id: display
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" != pull_request ] ||
+            git diff --name-only HEAD^1 HEAD |
+            grep -qE '^(plugin/\.claude/components/(display|vendor)/|\.github/workflows/ci\.yml$)'; then
+            echo "board=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "board=false" >> "$GITHUB_OUTPUT"
+          fi
 
       # Web build first: //go:embed all:internal/web/dist reads at compile time,
       # so the embed dir must be fresh before the Go build/test/vet run. The Go
@@ -73,7 +104,7 @@ jobs:
           bun run build
           bun run smoke
       - name: Board check display.system
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.display.outputs.board == 'true'
         working-directory: plugin/.claude/components/display
         run: bun scripts/board.ts
       - name: Build plan pack
@@ -113,6 +144,15 @@ jobs:
         run: go test -race ./...
       - name: Build
         run: go build ./...
+      # No cgo, so the darwin files type-check and compile from Linux; this
+      # keeps per-PR darwin coverage without a macOS runner.
+      - name: Cross-check darwin (vet + build)
+        if: runner.os == 'Linux'
+        env:
+          GOOS: darwin
+        run: |
+          go vet ./...
+          go build ./...
       - name: Lint example pack
         run: go run ./cmd/cc-present pack lint examples/packs/example
       - name: Lint pr pack
@@ -134,11 +174,13 @@ jobs:
           go run ./cmd/cc-present pack lint "$pack_dir"
           ( cd "$pack_dir" && bun run smoke )
 
-  # Both platforms: golangci-lint type-checks only the files the runner's GOOS
-  # selects, so each leg covers its own platform files.
+  # golangci-lint type-checks only the files the runner's GOOS selects; the
+  # macOS leg (weekly and dispatch only) lints the darwin files.
   lint:
+    if: inputs.scope != 'descriptor'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # ~2x its 1-2 min.
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -159,8 +201,9 @@ jobs:
 
   # The hook pack is pure Python and touches no Go, so it keeps the cheap runner.
   hooks:
+    if: inputs.scope != 'descriptor'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7
         with:
@@ -173,10 +216,11 @@ jobs:
       - name: Test capt-hook pack
         run: uvx --isolated --python 3.13 'capt-hook>=12.74.0' pack test plugin
 
+  # Off PRs: a new advisory would turn every open PR red regardless of its diff.
   vuln:
     if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v7
         with:
