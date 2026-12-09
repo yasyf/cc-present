@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `display` and `ui` packs are on cc-ui v0.4.0 (`github:yasyf/cc-ui#v0.4.0`). In `ui.page`, a Mermaid `diagram` is drawn by the board's own diagram renderer, the one its `diagram` block uses, where it used to be cc-ui's hand-written parser; DOT source shows as a code block. `visual` and `graph` are now `diagram`, and the `staging`, `stack`, `approve`, `waits`, `cost` and `metrics` blocks are gone, so a page that sends them fails validation. A PR card shows only the `options` its row carries, without a built-in Approve and Hold.
 - The `display` and `ui` packs depend on the `cc-ui` v0.3.0 package (`github:yasyf/cc-ui#v0.3.0`) and import `cc-ui`, `cc-ui/arch-map` and `cc-ui/system-map` from it, in place of a vendored copy of cc-ui v0.2.0. A diff comment's flag in `ui.page` is `mine`, as in cc-ui v0.3.0, where it was `his`.
 - On cc-interact v0.45.0. An upgrade of the cc-present daemon gets the budget cc-interact derives from the daemon's shutdown grace plus its boot allowance, where it used to get a flat 30 s, and holds its turn until the new daemon is Ready. A command whose deadline cannot cover that budget runs against the daemon already serving instead of starting the upgrade. A cc-present older than the newest one already placed no longer installs itself when it finds no daemon running.
 

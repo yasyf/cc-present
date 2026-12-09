@@ -1,7 +1,7 @@
 host_api = 1
 name = "ui"
 version = "0.1.0"
-description = "Interactive cc-ui pages rendered inside a board via <cc-page>, forwarding answers, batch approvals, asks, and named inputs back as pack interactions."
+description = "Interactive cc-ui pages rendered inside a board via <cc-page>, forwarding answers, asks, and named inputs back as pack interactions."
 entry = "dist/pack.js"
 styles = "dist/pack.css"
 reference = "reference/blocks.md"

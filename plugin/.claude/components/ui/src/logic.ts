@@ -181,3 +181,23 @@ export function applyAnswersToRows(rows: RowsMap, answers: Record<string, PageAn
   }
   return changed ? out : rows;
 }
+
+// Visual is one mermaid diagram cc-ui handed to visualRenderer, drawn by DiagramView into its light-DOM host.
+export interface Visual {
+  key: string;
+  source: string;
+  host: HTMLElement;
+}
+
+export function upsertVisual(list: Visual[], next: Visual): Visual[] {
+  const i = list.findIndex((v) => v.key === next.key);
+  if (i < 0) return [...list, next];
+  const cur = list[i]!;
+  if (cur.source === next.source && cur.host === next.host) return list;
+  return list.map((v, j) => (j === i ? next : v));
+}
+
+export function liveVisuals(list: Visual[], isLive: (v: Visual) => boolean): Visual[] {
+  const kept = list.filter(isLive);
+  return kept.length === list.length ? list : kept;
+}
