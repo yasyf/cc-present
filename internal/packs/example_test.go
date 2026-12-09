@@ -320,7 +320,10 @@ func TestUiPackSchemas(t *testing.T) {
 		ok          bool
 	}{
 		{"page options", `{"id":"p","type":"ui.page","title":"Rollout","blocks":[{"kind":"options","card":"rollout","options":[{"label":"Canary"},{"label":"Full"}]}]}`, true},
-		{"page rows and headless", `{"id":"p","type":"ui.page","title":"Queue","headless":true,"rows":{"all":{"decisions":[]}},"blocks":[{"kind":"waits","scope":"all"}]}`, true},
+		{"page rows and headless", `{"id":"p","type":"ui.page","title":"Queue","headless":true,"rows":{"all":{"decisions":[]}},"blocks":[{"kind":"cards","scope":"all"}]}`, true},
+		{"page mermaid diagram", `{"id":"p","type":"ui.page","title":"Flow","blocks":[{"kind":"diagram","source":"flowchart LR\n  a --> b"}]}`, true},
+		{"page removed waits kind", `{"id":"p","type":"ui.page","title":"Queue","blocks":[{"kind":"waits","scope":"all"}]}`, false},
+		{"page removed visual kind", `{"id":"p","type":"ui.page","title":"Flow","blocks":[{"kind":"visual","source":"flowchart LR"}]}`, false},
 		{"page missing blocks", `{"id":"p","type":"ui.page","title":"Empty"}`, false},
 		{"page empty blocks", `{"id":"p","type":"ui.page","title":"Empty","blocks":[]}`, false},
 		{"page unknown kind", `{"id":"p","type":"ui.page","title":"Bad","blocks":[{"kind":"widget"}]}`, false},

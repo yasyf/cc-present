@@ -1,32 +1,35 @@
 # ui pack blocks
 
 The `ui` pack renders a [cc-ui](https://github.com/yasyf/cc-ui) page document
-inside a board via the `<cc-page>` custom element from the `cc-ui` v0.3.0 package.
+inside a board via the `<cc-page>` custom element from the `cc-ui` v0.4.0 package.
 
-`ui.page` is interactive and optional: clicks on decision options, batch
-approvals, inline ask forms, and named inputs forward back to the session as
+`ui.page` is interactive and optional: clicks on decision and PR card options,
+inline ask forms, and named inputs forward back to the session as
 `pack.interaction` events, while a read-only page still lets the board read
 "All answered".
 
 ## ui.page
 
 A cc-ui page document. Top-level fields match `cc-ui`'s `page.schema.json`
-directly, plus optional `rows` for scope-backed blocks (`waits`, `cards`,
-`approve`, `tasks`, `live`, `progress`, `stack`, `staging`, `path`, `timeline`,
-`metrics`, `cost`, `diff`, `run`) and `headless` to omit `<cc-page>`'s `<h1>`.
+directly, plus optional `rows` for scope-backed blocks (`cards`, `tasks`,
+`live`, `progress`, `path`, `timeline`, `diff`, `run`, `custom`) and `headless`
+to omit `<cc-page>`'s `<h1>`.
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `title` | string | yes | Page heading (1 to 150 chars). |
 | `summary` | string | no | Intro sentence under the heading. |
 | `glance` | object | no | Status banner: `{tone, status, next, changed?, why?}` (`tone`: `plain`, `good`, `warn`, `bad`). |
-| `blocks` | array | yes | One or more cc-ui blocks (`text`, `story`, `callout`, `risk`, `compare`, `before_after`, `table`, `options`, `status`, `change`, `visual`, `diagram`, `graph`, `chart`, `code`, `diff`, `tasks`, `waits`, `approve`, `cards`, `live`, `progress`, `stack`, `staging`, `path`, `timeline`, `metrics`, `cost`, `run`, `custom`). |
+| `blocks` | array | yes | One or more cc-ui blocks (`text`, `story`, `callout`, `risk`, `compare`, `before_after`, `table`, `options`, `status`, `change`, `diagram`, `chart`, `code`, `diff`, `tasks`, `cards`, `live`, `progress`, `path`, `timeline`, `run`, `custom`). |
 | `rows` | object | no | Optional scope-to-rows map assigned to `<cc-page>.rows` for queue and live blocks. |
 | `headless` | boolean | no | Sets the `headless` attribute on `<cc-page>` so the enclosing card supplies the heading. |
 
-An `options` block renders clickable choice buttons when `card` is set. A
-`diagram` block renders an interactive `arch/v1` map directly when `arch` is
-supplied inline.
+An `options` block renders clickable choice buttons when `card` is set. A PR
+card shows only the `options` its row carries, with no built-in Approve or Hold.
+A `diagram` block takes either an inline `arch/v1` document, drawn as an
+interactive map, or Mermaid or DOT `source` with `format` (`mermaid`, the
+default, or `dot`). The board draws Mermaid source with the same renderer as
+its own `diagram` block; DOT source shows as a code block.
 
 ```json
 {

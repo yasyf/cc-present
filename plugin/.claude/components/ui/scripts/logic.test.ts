@@ -4,7 +4,8 @@ import type { RowsMap } from 'cc-ui';
 import ccUiSchema from 'cc-ui/schema';
 import example from '../examples/page.json';
 import packSchema from '../schema/page.json';
-import { applyAnswersToRows, isDuplicateInput, parsePageEvent, reduceInteraction } from '../src/logic';
+import { applyAnswersToRows, isDuplicateInput, liveVisuals, parsePageEvent, reduceInteraction, upsertVisual } from '../src/logic';
+import type { Visual } from '../src/logic';
 
 describe('parsePageEvent', () => {
   test('parses cc-answer with optional head and fromCustom', () => {
@@ -111,6 +112,29 @@ describe('applyAnswersToRows', () => {
     expect(updated.all?.decisions?.[0]?.answered).toEqual({ label: 'Canary 10%' });
     expect(updated.all?.prs?.[0]?.answered).toEqual({ label: 'Approve' });
     expect(rows.all?.decisions?.[0]?.answered).toBeUndefined();
+  });
+});
+
+describe('visuals', () => {
+  const slot = (name: string) => ({ name }) as unknown as HTMLElement;
+
+  test('upsertVisual adds, replaces on change, and keeps identity when unchanged', () => {
+    const a = slot('a');
+    const one = upsertVisual([], { key: 'k1', source: 'graph LR', slot: a });
+    expect(one).toEqual([{ key: 'k1', source: 'graph LR', slot: a }]);
+    expect(upsertVisual(one, { key: 'k1', source: 'graph LR', slot: a })).toBe(one);
+    expect(upsertVisual(one, { key: 'k1', source: 'graph TD', slot: a })).toEqual([{ key: 'k1', source: 'graph TD', slot: a }]);
+    expect(upsertVisual(one, { key: 'k2', source: 'graph TD', slot: slot('b') })).toHaveLength(2);
+  });
+
+  test('liveVisuals drops dead slots and keeps identity when all live', () => {
+    const live = slot('live');
+    const list: Visual[] = [
+      { key: 'k1', source: 'a', slot: live },
+      { key: 'k2', source: 'b', slot: slot('dead') },
+    ];
+    expect(liveVisuals(list, () => true)).toBe(list);
+    expect(liveVisuals(list, (v) => v.slot === live).map((v) => v.key)).toEqual(['k1']);
   });
 });
 

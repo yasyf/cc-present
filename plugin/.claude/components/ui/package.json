@@ -17,6 +17,6 @@
     "vite": "^7"
   },
   "dependencies": {
-    "cc-ui": "github:yasyf/cc-ui#v0.3.0"
+    "cc-ui": "github:yasyf/cc-ui#v0.4.0"
   }
 }

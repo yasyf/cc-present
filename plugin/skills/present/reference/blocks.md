@@ -951,9 +951,9 @@ A pack block composes like any other leaf, at the top level or inside a card:
 The cc-present plugin ships four packs:
 
 - `pr` (`pr.card`, `pr.diff`, `pr.commits`): put a GitHub pull request, an excerpt of its diff, and its commit subjects on a board, resolved from `gh` by the pack's `scripts/resolve.ts` before push.
-- `display` (`display.page`, `display.sequence`, `display.timeline`, `display.compare`, `display.artifact`, `display.designdoc`, `display.system`): read-only explanation blocks, including hand-drawn system maps backed by the `cc-ui` v0.3.0 package.
+- `display` (`display.page`, `display.sequence`, `display.timeline`, `display.compare`, `display.artifact`, `display.designdoc`, `display.system`): read-only explanation blocks, including hand-drawn system maps backed by the `cc-ui` v0.4.0 package.
 - `plan` (`plan.calls`, `plan.machine`, `plan.mock`): exhibits for plan boards with optional row strikes and pin comments.
-- `ui` (`ui.page`): interactive cc-ui page documents rendered with `<cc-page>` from the `cc-ui` v0.3.0 package, forwarding `cc-answer`, `cc-answers`, `cc-ask`, and `cc-input` as `pack.interaction`.
+- `ui` (`ui.page`): interactive cc-ui page documents rendered with `<cc-page>` from the `cc-ui` v0.4.0 package, forwarding `cc-answer`, `cc-answers`, `cc-ask`, and `cc-input` as `pack.interaction`.
 
 Each pack's reference fragment documents its fields and interaction payload.
 

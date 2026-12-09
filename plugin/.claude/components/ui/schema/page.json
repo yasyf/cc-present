@@ -1331,48 +1331,6 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "kind",
-            "visual",
-            "source"
-          ],
-          "properties": {
-            "kind": {
-              "const": "visual"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "visual": {
-              "type": "string",
-              "pattern": "^(arch|mermaid|chart|compare|dot|code(:[A-Za-z0-9_+-]+)?)$"
-            },
-            "source": {
-              "type": "string",
-              "minLength": 1
-            },
-            "caption": {
-              "type": "string"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
             "kind"
           ],
           "properties": {
@@ -1399,10 +1357,6 @@
             "arch": {
               "$ref": "#/$defs/archDoc"
             },
-            "diagram": {
-              "type": "string",
-              "minLength": 1
-            },
             "source": {
               "type": "string",
               "minLength": 1
@@ -1410,7 +1364,6 @@
             "format": {
               "type": "string",
               "enum": [
-                "arch",
                 "mermaid",
                 "dot"
               ]
@@ -1419,15 +1372,10 @@
               "type": "string"
             }
           },
-          "anyOf": [
+          "oneOf": [
             {
               "required": [
                 "arch"
-              ]
-            },
-            {
-              "required": [
-                "diagram"
               ]
             },
             {
@@ -1436,50 +1384,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "source"
-          ],
-          "properties": {
-            "kind": {
-              "const": "graph"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "source": {
-              "type": "string",
-              "minLength": 1
-            },
-            "format": {
-              "type": "string",
-              "enum": [
-                "mermaid",
-                "dot"
-              ]
-            },
-            "caption": {
-              "type": "string"
-            }
-          }
         },
         {
           "type": "object",
@@ -1741,149 +1645,6 @@
           ],
           "properties": {
             "kind": {
-              "const": "waits"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "scope": {
-              "$ref": "#/$defs/scope"
-            },
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            },
-            "questions": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            },
-            "prs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            }
-          },
-          "anyOf": [
-            {
-              "required": [
-                "scope"
-              ]
-            },
-            {
-              "required": [
-                "items"
-              ]
-            },
-            {
-              "required": [
-                "questions"
-              ]
-            },
-            {
-              "required": [
-                "prs"
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
-              "const": "approve"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "scope": {
-              "$ref": "#/$defs/scope"
-            },
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            },
-            "prs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            }
-          },
-          "anyOf": [
-            {
-              "required": [
-                "scope"
-              ]
-            },
-            {
-              "required": [
-                "items"
-              ]
-            },
-            {
-              "required": [
-                "prs"
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
               "const": "cards"
             },
             "id": {
@@ -2048,136 +1809,6 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
-              "const": "stack"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "scope": {
-              "$ref": "#/$defs/scope"
-            },
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            },
-            "prs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            }
-          },
-          "anyOf": [
-            {
-              "required": [
-                "scope"
-              ]
-            },
-            {
-              "required": [
-                "items"
-              ]
-            },
-            {
-              "required": [
-                "prs"
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
-              "const": "staging"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "scope": {
-              "$ref": "#/$defs/scope"
-            },
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            },
-            "prs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            }
-          },
-          "anyOf": [
-            {
-              "required": [
-                "scope"
-              ]
-            },
-            {
-              "required": [
-                "items"
-              ]
-            },
-            {
-              "required": [
-                "prs"
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
             "kind",
             "steps"
           ],
@@ -2270,90 +1901,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
-              "const": "metrics"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "scope": {
-              "$ref": "#/$defs/scope"
-            },
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            }
-          },
-          "anyOf": [
-            {
-              "required": [
-                "scope"
-              ]
-            },
-            {
-              "required": [
-                "items"
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
-              "const": "cost"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "fold": {
-              "type": "boolean"
-            },
-            "group": {
-              "type": "string",
-              "minLength": 1
-            },
-            "scope": {
-              "$ref": "#/$defs/scope"
-            }
-          }
         },
         {
           "type": "object",
