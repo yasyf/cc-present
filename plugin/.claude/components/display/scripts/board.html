@@ -13,8 +13,8 @@
   </head>
   <body>
     <script type="module">
-      import { mount } from "../../vendor/cc-ui@v0.2.0/system-map.js";
-      import { mount as mountArch } from "../../vendor/cc-ui@v0.2.0/arch-map.js";
+      import { mount } from "../node_modules/cc-ui/dist/system-map.js";
+      import { mount as mountArch } from "../node_modules/cc-ui/dist/arch-map.js";
       import rough from "../node_modules/roughjs/bundled/rough.esm.js";
       const q = new URLSearchParams(location.search);
       const file = q.get("f");

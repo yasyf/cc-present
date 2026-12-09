@@ -1,7 +1,7 @@
 # ui pack blocks
 
 The `ui` pack renders a [cc-ui](https://github.com/yasyf/cc-ui) page document
-inside a board via the vendored `<cc-page>` custom element (`cc-ui@v0.2.0`).
+inside a board via the `<cc-page>` custom element from the `cc-ui` v0.3.0 package.
 
 `ui.page` is interactive and optional: clicks on decision options, batch
 approvals, inline ask forms, and named inputs forward back to the session as

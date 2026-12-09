@@ -112,7 +112,7 @@ for (const [width, height] of sizes) {
   }
 }
 
-for (const e of errors) console.log(`::error file=plugin/.claude/components/vendor/cc-ui@v0.2.0/system-map.js::${e}`);
+for (const e of errors) console.log(`::error file=plugin/.claude/components/display/node_modules/cc-ui/dist/system-map.js::${e}`);
 ws.close();
 await server.stop(true);
 process.exit(errors.length ? 1 : 0);

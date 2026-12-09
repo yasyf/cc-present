@@ -2,8 +2,8 @@ import { useEffect, useRef } from 'react';
 import rough from 'roughjs';
 import { usePackState } from './host/present';
 import type { PackComponentProps } from './host/present';
-import { mount } from '../../vendor/cc-ui@v0.2.0/system-map.js';
-import type { MapHandle, SystemMap, View } from '../../vendor/cc-ui@v0.2.0/system-map.js';
+import { mount } from 'cc-ui/system-map';
+import type { MapHandle, SystemMap, View } from 'cc-ui/system-map';
 
 export function System({ block }: PackComponentProps) {
   const host = useRef<HTMLDivElement>(null);

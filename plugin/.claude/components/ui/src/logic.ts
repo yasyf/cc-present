@@ -1,34 +1,11 @@
-import type { AnsweredRow, RowsMap, ScopeRows } from '../../vendor/cc-ui@v0.2.0/cc-page.js';
+import type { AnswerPick, CcPageEvent, CcPageEventDetail, DecisionRow, PrRow, RowsMap, ScopeRows } from 'cc-ui';
 
 export const PAGE_EVENTS = ['cc-answer', 'cc-answers', 'cc-ask', 'cc-input'] as const;
 
-export interface PageAnswer {
-  label: string;
-  head?: string;
-  fromCustom?: true;
-}
-
-export interface PageAnswerPick {
-  card: string;
-  label: string;
-}
-
-export interface PageAsk {
-  text: string;
-  about?: string;
-  fromCustom?: true;
-}
-
-export interface PageInput {
-  value: string;
-  blockId?: string;
-}
-
-export type PageEvent =
-  | { type: 'cc-answer'; card: string; label: string; head?: string; fromCustom?: true }
-  | { type: 'cc-answers'; picks: PageAnswerPick[]; fromCustom?: true }
-  | { type: 'cc-ask'; text: string; about?: string; fromCustom?: true }
-  | { type: 'cc-input'; name: string; value: string; blockId?: string };
+export type PageEvent = Extract<CcPageEvent, { type: (typeof PAGE_EVENTS)[number] }>;
+export type PageAnswer = Omit<CcPageEventDetail['cc-answer'], 'card'>;
+export type PageAsk = CcPageEventDetail['cc-ask'];
+export type PageInput = Omit<CcPageEventDetail['cc-input'], 'name'>;
 
 export interface PageInteraction {
   last: PageEvent;
@@ -65,7 +42,7 @@ export function parsePageEvent(type: string, detail: unknown): PageEvent | null 
     }
     case 'cc-answers': {
       if (!Array.isArray(d.picks)) return null;
-      const picks: PageAnswerPick[] = [];
+      const picks: AnswerPick[] = [];
       for (const item of d.picks) {
         const rec = asRecord(item);
         if (!rec) continue;
@@ -172,7 +149,7 @@ export function reduceInteraction(prior: PageInteraction | undefined, event: Pag
   };
 }
 
-function patchRows(rows: AnsweredRow[] | undefined, answers: Record<string, PageAnswer>): AnsweredRow[] | undefined {
+function patchRows<R extends DecisionRow | PrRow>(rows: R[] | undefined, answers: Record<string, PageAnswer>): R[] | undefined {
   if (!rows) return undefined;
   let changed = false;
   const next = rows.map((row) => {
