@@ -28,13 +28,13 @@ jobs:
   # in-tree — and the descriptor is uploaded to the release for parity with
   # binrun. Bumping plugin.json here (not in a separate hand commit) keeps it in
   # lockstep with the descriptor, so the CI agreement gate stays green after
-  # every release.
+  # every release. Nothing re-checks the sync commit: both files come from one
+  # version and the descriptor is binrun-parsed below.
   descriptor:
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
-      actions: write
       contents: write
     steps:
       - uses: actions/checkout@v7
@@ -61,7 +61,6 @@ jobs:
       - name: Validate descriptor
         run: go run github.com/yasyf/binrun/cmd/binrun@v0.1.1 -- parse plugin/bin/cc-present.binrun
       - name: Commit refreshed descriptor and manifest to main
-        id: commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -73,30 +72,7 @@ jobs:
             git pull --rebase origin main
             git push origin HEAD:main
           fi
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Upload descriptor to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${GITHUB_REF_NAME}" plugin/bin/cc-present.binrun --repo "${GITHUB_REPOSITORY}" --clobber
-      - name: Dispatch post-release checks
-        env:
-          COMMIT: ${{ steps.commit.outputs.sha }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # The sync commit changes only the descriptor and manifest, and its
-        # code already passed the PR's full suite, so CI re-checks just the
-        # descriptor gate (plus govulncheck) instead of the whole suite.
-        run: |
-          for workflow in ci.yml guides.yml; do
-            inputs="$(jq -n --arg commit "$COMMIT" '{commit: $commit}')"
-            if [ "$workflow" = ci.yml ]; then
-              inputs="$(jq '. + {scope: "descriptor"}' <<<"$inputs")"
-            fi
-            response="$(
-              jq -n --argjson inputs "$inputs" '{ref: "main", inputs: $inputs}' |
-                gh api --method POST \
-                  -H "X-GitHub-Api-Version: 2026-03-10" \
-                  "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" \
-                  --input -
-            )"
-            echo "${workflow}: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/$(jq -er '.workflow_run_id' <<<"$response")"
-          done

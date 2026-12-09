@@ -1,8 +1,9 @@
 name: TestFlight (iOS)
 
 # Archives the app and uploads the build to TestFlight via App Store Connect on
-# every main push that touches the app, weekly so a build never reaches its
-# 90-day expiry, and by hand. Cloud signing (-allowProvisioningUpdates + an App Store
+# every main push that touches the app, by hand, and from the weekly schedule
+# only when a Linux probe finds the newest upload more than 60 days old (builds
+# expire at 90) or the app changed since it. Cloud signing (-allowProvisioningUpdates + an App Store
 # Connect API key) means no certificates or provisioning profiles live in CI.
 # The archive is ad-hoc signed (a dev profile would need a registered device);
 # export re-signs it for distribution via cloud-managed signing.
@@ -25,7 +26,56 @@ permissions:
   contents: read
 
 jobs:
+  due:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      upload: ${{ steps.probe.outputs.upload }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Probe the newest upload's age and the app changes since it
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A scheduled run that skipped its upload is still a successful run,
+          # so a schedule run counts only when its upload job succeeded.
+          last=""
+          while read -r id event sha at; do
+            if [ "$event" = schedule ]; then
+              ran="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs" \
+                --jq '[.jobs[] | select(.name == "upload" and .conclusion == "success")] | length')"
+              [ "$ran" -gt 0 ] || continue
+            fi
+            last="$sha $at"
+            break
+          done < <(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/testflight-ios.yml/runs?status=success&per_page=30" \
+            --jq '.workflow_runs[] | "\(.id) \(.event) \(.head_sha) \(.created_at)"')
+          upload=true
+          if [ -n "$last" ]; then
+            read -r sha at <<<"$last"
+            age=$(( ($(date -u +%s) - $(date -u -d "$at" +%s)) / 86400 ))
+            echo "newest upload: run on ${sha} at ${at}, ${age} days old"
+            if [ "$age" -le 60 ] && git cat-file -e "${sha}^{commit}" 2>/dev/null &&
+              git diff --quiet "$sha" HEAD -- ios Package.swift; then
+              upload=false
+            fi
+          else
+            echo "no successful upload in the last 30 successful runs"
+          fi
+          echo "upload=${upload}" >> "$GITHUB_OUTPUT"
+
   upload:
+    needs: due
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.due.outputs.upload == 'true') }}
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
