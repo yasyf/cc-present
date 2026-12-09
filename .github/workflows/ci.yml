@@ -92,7 +92,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run typecheck
-          bun test scripts
+          bun test ./scripts
           bun run build
           bun run smoke
       - name: Build display pack
