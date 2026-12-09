@@ -113,6 +113,7 @@ type StatusCard struct {
 	Waits       string   `json:"waits"`
 	Refs        []Ref    `json:"refs,omitempty"`
 	Group       string   `json:"group,omitempty"`
+	Parent      string   `json:"parent,omitempty"`
 	Rows        []Row    `json:"rows,omitempty"`
 	Supersedes  []string `json:"supersedes,omitempty"`
 	Replaces    string   `json:"replaces,omitempty"`
@@ -408,7 +409,7 @@ func Cards(c *doc.Card, q doc.Block, verdicts map[string]state.Decision, posts P
 	pages := slices.Collect(slices.Chunk(tr.Items, maxGroupRows))
 	cards := make([]StatusCard, len(pages))
 	for i, items := range pages {
-		page := StatusCard{Status: "done", Title: sc.Title, Group: c.ID}
+		page := StatusCard{Status: "done", Title: sc.Title, Group: c.ID, Parent: c.ID}
 		summary := ""
 		if i == 0 {
 			summary, page.Refs, page.Supersedes = sc.Body, sc.Refs, sc.Supersedes

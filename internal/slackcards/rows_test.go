@@ -86,13 +86,16 @@ func TestATriagePastTwentyRowsAsksOnOneCardPerTwenty(t *testing.T) {
 		t.Fatal(err)
 	}
 	cards := slackcards.Cards(c, q, nil, nil)
-	groups, titles := make([]string, 0, len(cards)), make([]string, 0, len(cards))
+	groups, parents, titles := make([]string, 0, len(cards)), make([]string, 0, len(cards)), make([]string, 0, len(cards))
 	rows := 0
 	for _, sc := range cards {
-		groups, titles, rows = append(groups, sc.Group), append(titles, sc.Title), rows+len(sc.Rows)
+		groups, parents, titles, rows = append(groups, sc.Group), append(parents, sc.Parent), append(titles, sc.Title), rows+len(sc.Rows)
 	}
 	if !slices.Equal(groups, []string{"devices", "devices:2", "devices:3"}) || rows != doc.MaxTriageItems {
 		t.Fatalf("groups %q with %d rows, want three pages carrying every item", groups, rows)
+	}
+	if !slices.Equal(parents, []string{"devices", "devices", "devices"}) {
+		t.Fatalf("parents %q, want every page naming the card it was split from", parents)
 	}
 	if titles[2] != "Tag or remove each device? (3 of 3)" || len(cards[1].Rows) != 20 || len(cards[2].Rows) != 10 {
 		t.Errorf("titles %q, want each page numbered and twenty rows a page", titles)

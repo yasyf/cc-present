@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A card that leaves the board leaves Slack too. `remove-block`, and a push that drops a card, delete its Slack card with `cc-slack card-delete`, answered or open, a triage card included, and with it every page the card was split into, such as "2 of 3" and "3 of 3". Before, only an open question card was withdrawn, in place, so an answered or triage card stayed in the DM, and a split card's later pages stayed even after its first was deleted by hand.
+- A card that leaves the board leaves Slack too. `remove-block`, and a push that drops a card, delete its Slack card with `cc-slack card-delete`, answered or open, a triage card included, and with it every page the card was split into, such as "2 of 3" and "3 of 3". Before, only an open question card was withdrawn, in place, so an answered or triage card stayed in the DM, and a split card's later pages stayed even after its first was deleted by hand. Each page of a triage card names the card as its `parent`, so a cc-slack carrying yasyf/cc-slack#542 deletes exactly the pages posted for it, and never another card whose id only looks like a page's, such as `devices:2` beside `devices`.
 
 ### Changed
 
