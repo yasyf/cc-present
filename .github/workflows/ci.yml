@@ -5,10 +5,12 @@ name: CI
 # commits (the binrun descriptor sync) fire nothing, and the descriptor job
 # binrun-parses both files it writes from one version, so nothing re-checks
 # them. The Linux leg cross-checks the darwin build on every PR; the macOS leg
-# runs on demand and weekly, when a darwin input changed that week.
+# runs on demand (a dispatch, or a PR labelled `macos`) and on the first Monday
+# of the month, when a darwin input changed since the last one.
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
@@ -22,7 +24,7 @@ on:
 # other, and a dispatched run is never cancelled mid-flight: it is that
 # commit's only CI verdict.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', inputs.commit) || '' }}
+  group: ${{ github.workflow }}-${{ github.event.action == 'labeled' && 'labeled-' || '' }}${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', inputs.commit) || '' }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
@@ -30,9 +32,9 @@ permissions:
 
 jobs:
   # Off PRs: a new advisory would turn every open PR red regardless of its diff.
-  # On the schedule it also probes whether a darwin input changed this week:
-  # main's tree already passed the Linux leg on its PR, so the weekly run
-  # spends a macOS runner only when there is something new for it to grade.
+  # On the schedule it also decides the macOS leg: only the first Monday of the
+  # month (a cron cannot say that), and only when a darwin input changed in
+  # the 5 weeks since the last one. main already passed the Linux leg on its PR.
   vuln:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -45,12 +47,13 @@ jobs:
           ref: ${{ inputs.commit || github.sha }}
           fetch-depth: ${{ github.event_name != 'schedule' && 1 || 0 }}
           filter: ${{ github.event_name == 'schedule' && 'blob:none' || '' }}
-      - name: Probe darwin changes since last week
+      - name: Probe the first Monday and darwin changes since the last one
         id: darwin
         run: |
-          if [ "${GITHUB_EVENT_NAME}" != schedule ] ||
-            git log --since='8 days ago' --name-only --format= |
-            grep -qE '(_darwin[^/]*\.go|^go\.(mod|sum)|^\.golangci[^/]*|^\.github/workflows/ci\.yml)$'; then
+          if [ "${GITHUB_EVENT_NAME}" != schedule ] || {
+            [ "$(date -u +%-d)" -le 7 ] &&
+            git log --since='36 days ago' --name-only --format= |
+            grep -qE '(_darwin[^/]*\.go|^go\.(mod|sum)|^\.golangci[^/]*|^\.github/workflows/ci\.yml)$'; }; then
             echo "darwin=true" >> "$GITHUB_OUTPUT"
           else
             echo "darwin=false" >> "$GITHUB_OUTPUT"
@@ -67,18 +70,19 @@ jobs:
 
   # One job per OS: the lint, hook-pack and descriptor gates ride the test job
   # instead of each billing a full minute on a runner of their own. A PR runs
-  # the Linux leg, the schedule the macOS leg (when vuln's probe found a darwin
-  # change), and a dispatch both.
+  # the Linux leg, plus the macOS leg when labelled `macos` (the label event
+  # itself runs only macOS); the schedule runs the macOS leg when vuln's probe
+  # says so, and a dispatch both.
   test:
     needs: vuln
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.vuln.outputs.darwin == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.vuln.outputs.darwin == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'macos') }}
     runs-on: ${{ matrix.os }}
     # ~2x the 5-6 min this job takes on either OS.
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || github.event_name == 'schedule' && fromJSON('["macos-latest"]') || fromJSON('["macos-latest","ubuntu-latest"]') }}
+        os: ${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' && fromJSON('["macos-latest"]') || contains(github.event.pull_request.labels.*.name, 'macos') && fromJSON('["macos-latest","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]')) || github.event_name == 'schedule' && fromJSON('["macos-latest"]') || fromJSON('["macos-latest","ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
