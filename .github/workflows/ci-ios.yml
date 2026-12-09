@@ -1,8 +1,16 @@
 name: CI (iOS)
 
-# macOS minutes bill 10x, so the iOS suite runs weekly and on demand, never
-# per PR or per push. Dispatch it on a branch before merging an ios/ change.
+# macOS minutes bill 10x, so the iOS suite runs on demand and monthly, never
+# per push. Label an ios/ PR `macos` (or dispatch it on the branch) before
+# merging it; the label runs the suite on that PR and on every later push.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - "ios/**"
+      - "Package.swift"
+      - ".github/workflows/ci-ios.yml"
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
@@ -18,10 +26,11 @@ permissions:
 # minutes bill 10x. xcode-27 is pinned (not macos-latest) because that image
 # ships Xcode 27 — the toolchain and iOS SDK this app targets.
 jobs:
-  # A weekly run over an unchanged app only re-proves last week's verdict, and
-  # TestFlight's weekly archive already compiles it, so the scheduled macOS
-  # job runs only when the app changed in the last 8 days. Dispatch always runs.
+  # The schedule fires weekly, but the macOS job runs only on the first Monday
+  # of the month (a cron cannot say that) and only when the app changed since
+  # the last one. A labelled PR and a dispatch always run.
   changes:
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'macos') && (github.event.action != 'labeled' || github.event.label.name == 'macos'))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -31,11 +40,12 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      - name: Probe app changes since last week
+      - name: Probe the first Monday and app changes since the last one
         id: probe
         run: |
-          if [ "${GITHUB_EVENT_NAME}" != schedule ] ||
-            [ -n "$(git log --since='8 days ago' --format=%H -- ios Package.swift .github/workflows/ci-ios.yml)" ]; then
+          if [ "${GITHUB_EVENT_NAME}" != schedule ] || {
+            [ "$(date -u +%-d)" -le 7 ] &&
+            [ -n "$(git log --since='36 days ago' --format=%H -- ios Package.swift .github/workflows/ci-ios.yml)" ]; }; then
             echo "ios=true" >> "$GITHUB_OUTPUT"
           else
             echo "ios=false" >> "$GITHUB_OUTPUT"
