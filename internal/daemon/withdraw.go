@@ -300,7 +300,9 @@ func (m *slackMirror) settle(ctx context.Context, db *sql.DB, subID string, boar
 	board.mu.Lock()
 	defer board.mu.Unlock()
 	board.settling = false
-	if slices.ContainsFunc(slices.Collect(maps.Keys(board.owed)), func(key owedCard) bool { _, tried := owed[key]; return !tried }) {
+	retry := board.retry
+	board.retry = false
+	if retry {
 		board.settleOwed(ctx, db, subID)
 	}
 }

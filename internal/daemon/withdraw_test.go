@@ -982,3 +982,156 @@ func TestClosedBoardTouchedTwiceDeletesAndRecordsOnce(t *testing.T) {
 		t.Fatalf("deleted replies = %q, want one answered deletion", got)
 	}
 }
+
+func TestAnEventMidSettleRetriesAFailedDelete(t *testing.T) {
+	const secondPermalink = "https://example.slack.com/archives/D1/p1800000002000200"
+	secondCard := strings.Replace(strings.ReplaceAll(syncedCardJSON, "step-3:merge", "step-4:release"), slackPermalink, secondPermalink, 1)
+
+	seedTwoOwed := func(t *testing.T, h *harness) string {
+		t.Helper()
+		sub := postSynced(t, h, syncedCardJSON)
+		postSynced(t, h, secondCard)
+		answerA := `{"waits":"step-3:merge","label":"Hold","at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`
+		if r := handleSlackAnswer(slackWindow(h, body{Answer: json.RawMessage(answerA)})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		answerB := `{"waits":"step-4:release","label":"Merge","at":"2026-10-23T17:22:00Z","permalink":"` + secondPermalink + `"}`
+		if r := handleSlackAnswer(slackWindow(h, body{Answer: json.RawMessage(answerB)})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+		return sub
+	}
+
+	t.Run("event while second delete is in flight retries the first once", func(t *testing.T) {
+		h := newHarness(t)
+		sub := seedTwoOwed(t, h)
+
+		inFlight := make(chan struct{}, 1)
+		release := make(chan struct{})
+		done := make(chan struct{})
+		var mu sync.Mutex
+		var calls []deleteCall
+		firstFails := 1
+		mirrors.Store(h.cc.DB(), &slackMirror{
+			append: h.cc.AppendEvent,
+			delete: func(_ context.Context, waits, card string) error {
+				mu.Lock()
+				calls = append(calls, deleteCall{waits, card})
+				shouldFail := card == slackPermalink && firstFails > 0
+				if shouldFail {
+					firstFails--
+				}
+				mu.Unlock()
+				if shouldFail {
+					return errors.New("cc-slack is not running")
+				}
+				if card == secondPermalink {
+					inFlight <- struct{}{}
+					select {
+					case <-release:
+					case <-done:
+					}
+				}
+				return nil
+			},
+		})
+		t.Cleanup(func() { mirrors.Delete(h.cc.DB()) })
+		t.Cleanup(func() { close(done) })
+
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-inFlight:
+		case <-time.After(5 * time.Second):
+			t.Fatal("second delete never started")
+		}
+
+		roundDone := make(chan ccd.Reply, 1)
+		go func() {
+			roundDone <- handleRound(slackWindow(h, body{Title: "next"}))
+		}()
+		waitFor(t, "mid-settle event never landed", func() bool {
+			return len(h.eventsOfType(t, sub, EventRoundStarted)) == 1
+		})
+
+		close(release)
+		select {
+		case r := <-roundDone:
+			if !r.OK {
+				t.Fatalf("mid-settle round failed: %s", r.Error)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("mid-settle round never completed")
+		}
+		settled(t, h, sub)
+
+		mu.Lock()
+		gotCalls := append([]deleteCall(nil), calls...)
+		mu.Unlock()
+		want := []deleteCall{
+			{"step-3:merge", slackPermalink},
+			{"step-4:release", secondPermalink},
+			{"step-3:merge", slackPermalink},
+		}
+		if !slices.Equal(gotCalls, want) {
+			t.Fatalf("deletes = %+v, want %+v", gotCalls, want)
+		}
+		var firstReplies, secondReplies int
+		for _, r := range replyRecordsFrom(t, h.cc, sub) {
+			if r.withdrew == 0 {
+				continue
+			}
+			switch r.blockID {
+			case "step-3:merge":
+				firstReplies++
+			case "step-4:release":
+				secondReplies++
+			}
+		}
+		if firstReplies != 1 || secondReplies != 1 {
+			t.Fatalf("done replies = %d first, %d second; want 1 each", firstReplies, secondReplies)
+		}
+	})
+
+	t.Run("a failing card without a new event is not retried in a loop", func(t *testing.T) {
+		h := newHarness(t)
+		sub := seedTwoOwed(t, h)
+
+		var mu sync.Mutex
+		var calls []deleteCall
+		mirrors.Store(h.cc.DB(), &slackMirror{
+			append: h.cc.AppendEvent,
+			delete: func(_ context.Context, waits, card string) error {
+				mu.Lock()
+				calls = append(calls, deleteCall{waits, card})
+				mu.Unlock()
+				if card == slackPermalink {
+					return errors.New("cc-slack is not running")
+				}
+				return nil
+			},
+		})
+		t.Cleanup(func() { mirrors.Delete(h.cc.DB()) })
+
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+
+		mu.Lock()
+		gotCalls := append([]deleteCall(nil), calls...)
+		mu.Unlock()
+		want := []deleteCall{
+			{"step-3:merge", slackPermalink},
+			{"step-4:release", secondPermalink},
+		}
+		if !slices.Equal(gotCalls, want) {
+			t.Fatalf("deletes = %+v, want %+v with no retry loop", gotCalls, want)
+		}
+		if got := deletedReplies(t, h, sub); len(got) != 1 {
+			t.Fatalf("deleted replies = %q, want only the second card recorded", got)
+		}
+	})
+}

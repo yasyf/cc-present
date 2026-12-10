@@ -39,6 +39,7 @@ type reducedBoard struct {
 	owed      map[owedCard]withdrawal
 	withdrawn map[string]bool
 	settling  bool
+	retry     bool
 	snapshot  encoded
 	rounds    encoded
 	touching  touching
@@ -77,7 +78,11 @@ func (b *reducedBoard) lock(ctx context.Context, db *sql.DB, id string) error {
 
 func (b *reducedBoard) settleOwed(ctx context.Context, db *sql.DB, id string) {
 	m, ok := mirrors.Load(db)
-	if !ok || b.settling || len(b.owed) == 0 {
+	if !ok || len(b.owed) == 0 {
+		return
+	}
+	if b.settling {
+		b.retry = true
 		return
 	}
 	b.settling = true
