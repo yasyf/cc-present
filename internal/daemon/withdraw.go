@@ -23,26 +23,24 @@ import (
 
 const (
 	defaultWithdrawReason  = "removed from the board"
-	answeredWithdrawReason = "answered"
 	deletedFromSlackPrefix = "Deleted from Slack: "
 	slackCallTimeout       = 30 * time.Second
 )
 
 var mirrors sync.Map
 
-type slackDeleter func(ctx context.Context, waits, card string) error
+type slackWithdrawer func(ctx context.Context, waits, card, reason, via string) error
 
-func ccSlackCardDelete(ctx context.Context, waits, card string) error {
-	_, err := slackcards.CCSlack(ctx, "card-delete", "--waits", waits, "--card", card)
+func ccSlackCardWithdraw(ctx context.Context, waits, card, reason, via string) error {
+	_, err := slackcards.CCSlack(ctx, "card-answer", "--waits", waits, "--card", card, "--label", reason, "--withdrawn", "--via", via)
 	return err
 }
 
 type slackMirror struct {
-	mu      sync.Mutex
-	append  ccd.AppendFunc
-	delete  slackDeleter
-	lookup  groupPoster
-	timeout time.Duration
+	mu       sync.Mutex
+	append   ccd.AppendFunc
+	withdraw slackWithdrawer
+	timeout  time.Duration
 }
 
 type owedCard struct {
@@ -51,8 +49,7 @@ type owedCard struct {
 }
 
 type withdrawal struct {
-	slack, reason, waits string
-	answered             bool
+	slack, reason, replacedBy string
 }
 
 type droppedCard struct {
@@ -60,22 +57,30 @@ type droppedCard struct {
 	Slack string `json:"slack"`
 }
 
-type blockHeader struct {
-	ID     string          `json:"id"`
-	Type   string          `json:"type"`
-	Status json.RawMessage `json:"status"`
-	Slack  json.RawMessage `json:"slack"`
-}
-
-type docHeader struct {
-	Blocks []blockHeader `json:"blocks"`
-}
-
 func mirroredCopy(b doc.Block, withdrawn map[string]bool) string {
 	if card, ok := b.(*doc.Card); ok && card.Slack != nil && !withdrawn[card.Slack.URL] {
 		return card.Slack.URL
 	}
 	return ""
+}
+
+func withdrawnCopy(st *state.State, b doc.Block, withdrawn map[string]bool) string {
+	url := mirroredCopy(b, withdrawn)
+	if url == "" {
+		return ""
+	}
+	card := b.(*doc.Card)
+	if card.Status == slackcards.Resolved {
+		return ""
+	}
+	if _, answered := st.AnsweredBy(card); answered {
+		return ""
+	}
+	q, ok := slackcards.Question(card)
+	if _, rows := q.(*doc.Triage); !ok || rows {
+		return ""
+	}
+	return url
 }
 
 func stripWithdrawnSlack(blocks []doc.Block, withdrawn map[string]bool) bool {
@@ -110,11 +115,13 @@ func withoutWithdrawn(b doc.Block, withdrawn map[string]bool) doc.Block {
 	return b
 }
 
-func droppedCards(before, after *doc.Doc, withdrawn map[string]bool) []droppedCard {
+func droppedCards(st *state.State, after *doc.Doc, withdrawn map[string]bool) []droppedCard {
 	var dropped []droppedCard
-	for _, b := range before.Blocks {
-		if _, kept := doc.Locate(after, b.BlockID()); !kept && mirroredCopy(b, withdrawn) != "" {
-			dropped = append(dropped, droppedCard{ID: b.BlockID(), Slack: mirroredCopy(b, withdrawn)})
+	for _, b := range st.Doc.Blocks {
+		if _, kept := doc.Locate(after, b.BlockID()); !kept {
+			if url := withdrawnCopy(st, b, withdrawn); url != "" {
+				dropped = append(dropped, droppedCard{ID: b.BlockID(), Slack: url})
+			}
 		}
 	}
 	return dropped
@@ -137,71 +144,20 @@ func dropOwedSlack(owed map[owedCard]withdrawal, url string) {
 	}
 }
 
-func owedHasWaits(owed map[owedCard]withdrawal, waits string) bool {
-	for _, w := range owed {
-		if w.waits == waits {
-			return true
-		}
-	}
-	return false
-}
-
-func dropOwedWaits(owed map[owedCard]withdrawal, waits string) {
-	for key, w := range owed {
-		if w.waits == waits {
-			delete(owed, key)
-		}
-	}
-}
-
-func cardSlack(b blockHeader) (string, string, error) {
-	if b.Type != "card" || len(b.Slack) == 0 {
-		return "", "", nil
-	}
-	var s doc.CardSlack
-	if err := json.Unmarshal(b.Slack, &s); err != nil {
-		return "", "", err
-	}
-	if s.URL == "" {
-		return "", "", nil
-	}
-	var status string
-	if len(b.Status) > 0 {
-		if err := json.Unmarshal(b.Status, &status); err != nil {
-			return "", "", err
-		}
-	}
-	return s.URL, status, nil
-}
-
-func recordSeen(seen map[string]owedCard, url string, seq int64, cardID, status string, retained bool) {
-	prev, ok := seen[url]
-	if ok && retained && prev.card == cardID {
-		return
-	}
-	if ok && status == slackcards.Resolved && prev.card != cardID {
-		return
-	}
-	seen[url] = owedCard{seq: seq, card: cardID}
-}
-
-func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdrawn map[string]bool, seen map[string]owedCard) error {
+func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdrawn map[string]bool) error {
 	for _, ev := range events {
 		var p struct {
-			ID       string        `json:"id"`
-			BlockID  string        `json:"blockId"`
-			Md       string        `json:"md"`
-			Block    blockHeader   `json:"block"`
-			Doc      docHeader     `json:"doc"`
-			Retained []string      `json:"retained"`
-			Slack    string        `json:"slack"`
-			Waits    string        `json:"waits"`
-			Reason   string        `json:"reason"`
-			Dropped  []droppedCard `json:"dropped"`
-			Withdrew int64         `json:"withdrew"`
+			ID         string        `json:"id"`
+			BlockID    string        `json:"blockId"`
+			Md         string        `json:"md"`
+			Slack      string        `json:"slack"`
+			Reason     string        `json:"reason"`
+			ReplacedBy string        `json:"replacedBy"`
+			Dropped    []droppedCard `json:"dropped"`
+			Withdrew   int64         `json:"withdrew"`
 		}
 		switch ev.Type {
-		case EventBlockRemoved, EventBlockUpserted, EventReplyCreated, EventDocReplaced:
+		case EventBlockRemoved, EventReplyCreated, EventDocReplaced:
 			if err := json.Unmarshal(ev.Payload, &p); err != nil {
 				return fmt.Errorf("decode %s at seq %d: %w", ev.Type, ev.Seq, err)
 			}
@@ -210,103 +166,34 @@ func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdr
 		}
 		switch {
 		case ev.Type == EventBlockRemoved && p.Slack != "":
-			if _, ok := seen[p.Slack]; !ok {
-				seen[p.Slack] = owedCard{ev.Seq, p.ID}
-			}
 			if !withdrawn[p.Slack] && !owedHasSlack(owed, p.Slack) {
-				owed[owedCard{ev.Seq, p.ID}] = withdrawal{slack: p.Slack, reason: p.Reason}
-			}
-		case ev.Type == EventBlockUpserted:
-			url, status, err := cardSlack(p.Block)
-			if err != nil {
-				return fmt.Errorf("decode %s at seq %d: %w", ev.Type, ev.Seq, err)
-			}
-			if url != "" {
-				recordSeen(seen, url, ev.Seq, p.Block.ID, status, false)
-			}
-			if p.Slack != "" {
-				recordSeen(seen, p.Slack, ev.Seq, p.Block.ID, slackcards.Resolved, false)
-				if !withdrawn[p.Slack] && !owedHasSlack(owed, p.Slack) {
-					owed[owedCard{ev.Seq, p.Block.ID}] = withdrawal{slack: p.Slack, reason: p.Reason, answered: true}
-				}
+				owed[owedCard{ev.Seq, p.ID}] = withdrawal{slack: p.Slack, reason: p.Reason, replacedBy: p.ReplacedBy}
 			}
 		case ev.Type == EventDocReplaced:
-			for _, b := range p.Doc.Blocks {
-				url, status, err := cardSlack(b)
-				if err != nil {
-					return fmt.Errorf("decode %s at seq %d: %w", ev.Type, ev.Seq, err)
-				}
-				if url != "" {
-					recordSeen(seen, url, ev.Seq, b.ID, status, slices.Contains(p.Retained, b.ID))
-				}
-			}
 			for _, d := range p.Dropped {
-				if d.Slack == "" {
-					continue
-				}
-				if _, ok := seen[d.Slack]; !ok {
-					seen[d.Slack] = owedCard{ev.Seq, d.ID}
-				}
-				if !withdrawn[d.Slack] && !owedHasSlack(owed, d.Slack) {
+				if d.Slack != "" && !withdrawn[d.Slack] && !owedHasSlack(owed, d.Slack) {
 					owed[owedCard{ev.Seq, d.ID}] = withdrawal{slack: d.Slack}
 				}
 			}
 		case ev.Type == EventReplyCreated && p.Withdrew != 0:
-			if !strings.HasPrefix(p.Md, deletedFromSlackPrefix) {
-				continue
-			}
 			key := owedCard{p.Withdrew, p.BlockID}
 			url := cmp.Or(p.Slack, owed[key].slack)
-			waits := cmp.Or(p.Waits, owed[key].waits)
 			delete(owed, key)
-			if url != "" {
+			if strings.HasPrefix(p.Md, deletedFromSlackPrefix) && url != "" {
 				withdrawn[url] = true
 				dropOwedSlack(owed, url)
-			}
-			if waits != "" {
-				dropOwedWaits(owed, waits)
-			}
-		case ev.Type == EventReplyCreated && p.Slack != "" && p.Waits != "":
-			if !withdrawn[p.Slack] && !owedHasSlack(owed, p.Slack) {
-				owed[owedCard{ev.Seq, p.BlockID}] = withdrawal{slack: p.Slack, waits: p.Waits, reason: cmp.Or(p.Reason, answeredWithdrawReason), answered: true}
-			}
-		case ev.Type == EventReplyCreated && p.Waits != "":
-			if !owedHasWaits(owed, p.Waits) {
-				owed[owedCard{ev.Seq, p.BlockID}] = withdrawal{waits: p.Waits, reason: cmp.Or(p.Reason, answeredWithdrawReason), answered: true}
 			}
 		}
 	}
 	return nil
 }
 
-func settledCardReason(d *doc.Doc, cardID string) (string, bool) {
-	loc, ok := doc.Locate(d, cardID)
-	if !ok {
-		return defaultWithdrawReason, true
-	}
-	card, ok := loc.Block.(*doc.Card)
-	if !ok || loc.Kind != doc.TopLevel || card.Status != slackcards.Resolved {
-		return "", false
-	}
-	return answeredWithdrawReason, true
-}
-
-func reconcileOwed(st *state.State, owed map[owedCard]withdrawal, withdrawn map[string]bool, seen map[string]owedCard) {
+func reconcileOwed(st *state.State, owed map[owedCard]withdrawal, withdrawn map[string]bool) {
 	live := liveOpenSlack(st.Doc)
 	for key, w := range owed {
-		if withdrawn[w.slack] || !stillOwed(st, key, w, live) {
+		if withdrawn[w.slack] || live[w.slack] {
 			delete(owed, key)
 		}
-	}
-	for url, ref := range seen {
-		if withdrawn[url] || owedHasSlack(owed, url) || live[url] {
-			continue
-		}
-		reason, ok := settledCardReason(st.Doc, ref.card)
-		if !ok {
-			continue
-		}
-		owed[ref] = withdrawal{slack: url, reason: reason, answered: true}
 	}
 }
 
@@ -334,126 +221,40 @@ func liveOpenSlack(d *doc.Doc) map[string]bool {
 	return live
 }
 
-func closedGroupCard(st *state.State, blockID, waits string) (string, slackcards.StatusCard, bool) {
-	loc, ok := doc.Locate(st.Doc, blockID)
-	if !ok {
-		return "", slackcards.StatusCard{}, false
-	}
-	g, ok := loc.Block.(*doc.PRGroups)
-	if !ok || g.Thread() == "" {
-		return "", slackcards.StatusCard{}, false
-	}
-	for _, group := range g.Groups {
-		if g.ID+":"+group.ID == waits {
-			cards := slackcards.GroupCard(g, group, st.Interactions.Triage[g.ID], true, 0)
-			if groupOpen(cards) {
-				return "", slackcards.StatusCard{}, false
-			}
-			return g.Thread(), cards[0], true
-		}
-	}
-	return "", slackcards.StatusCard{}, false
-}
-
-func stillOwed(st *state.State, key owedCard, w withdrawal, live map[string]bool) bool {
-	if live[w.slack] {
-		return false
-	}
-	if !w.answered {
-		return true
-	}
-	if w.waits != "" {
-		if w.slack == "" {
-			_, _, ok := closedGroupCard(st, key.card, w.waits)
-			return ok
-		}
-		loc, ok := doc.Locate(st.Doc, key.card)
-		if !ok {
-			return true
-		}
-		g, ok := loc.Block.(*doc.PRGroups)
-		if !ok {
-			return true
-		}
-		for _, group := range g.Groups {
-			if g.ID+":"+group.ID == w.waits {
-				return !groupOpen(slackcards.GroupCard(g, group, st.Interactions.Triage[g.ID], true, 0))
-			}
-		}
-		return true
-	}
-	_, ok := settledCardReason(st.Doc, key.card)
-	return ok
-}
-
-func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, board *reducedBoard, key owedCard) {
+func (m *slackMirror) tryWithdraw(ctx context.Context, db *sql.DB, subID string, board *reducedBoard, key owedCard) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	board.mu.Lock()
 	defer board.mu.Unlock()
 	if err := board.catchUp(ctx, db, subID); err != nil {
-		slog.Warn("slack card still posted; retrying on the board's next event", "subject", subID, "card", key.card, "err", err)
+		slog.Warn("slack card still open after its card left the board; retrying on the board's next event", "subject", subID, "card", key.card, "err", err)
 		return
 	}
 	w, ok := board.owed[key]
 	if !ok {
 		return
 	}
-	if w.waits != "" && w.slack == "" {
-		thread, card, _ := closedGroupCard(&board.st, key.card, w.waits)
-		session, err := subjectSession(ctx, db, subID)
-		if err != nil {
-			slog.Warn("slack group lookup failed; retrying on the board's next event", "subject", subID, "card", key.card, "waits", w.waits, "err", err)
-			return
-		}
-		lookupCtx, cancel := context.WithTimeout(ctx, m.timeout)
-		permalink, err := m.lookup(lookupCtx, session, thread, card)
-		cancel()
-		if err != nil {
-			slog.Warn("slack group lookup failed; retrying on the board's next event", "subject", subID, "card", key.card, "waits", w.waits, "err", err)
-			return
-		}
-		w.slack = permalink
-		if w.slack != "" && liveOpenSlack(board.st.Doc)[w.slack] {
-			delete(board.owed, key)
-			return
-		}
-	}
-	if w.slack != "" && !board.withdrawn[w.slack] {
-		deleteCtx, cancel := context.WithTimeout(ctx, m.timeout)
-		err := m.delete(deleteCtx, cmp.Or(w.waits, key.card), w.slack)
-		cancel()
-		if err != nil {
-			slog.Warn("slack card still posted; retrying on the board's next event", "subject", subID, "card", key.card, "slack", w.slack, "err", err)
-			return
-		}
+	reason := cmp.Or(w.reason, defaultWithdrawReason)
+	withdrawCtx, cancel := context.WithTimeout(ctx, m.timeout)
+	err := m.withdraw(withdrawCtx, key.card, w.slack, reason, cmp.Or(w.replacedBy, w.slack))
+	cancel()
+	if err != nil {
+		slog.Warn("slack card still open after its card left the board; retrying on the board's next event", "subject", subID, "card", key.card, "slack", w.slack, "err", err)
+		return
 	}
 	doneSeq, err := appendEvent(ctx, m.append, &ccevent.Event{
 		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
-		Payload: mustJSON(struct {
-			ID       string `json:"id"`
-			BlockID  string `json:"blockId"`
-			Md       string `json:"md"`
-			Withdrew int64  `json:"withdrew"`
-			Slack    string `json:"slack,omitempty"`
-			Waits    string `json:"waits,omitempty"`
-		}{randomHex(4), key.card, deletedFromSlackPrefix + cmp.Or(w.reason, defaultWithdrawReason), key.seq, w.slack, w.waits}),
+		Payload: mustJSON(map[string]any{"id": randomHex(4), "blockId": key.card, "md": fmt.Sprintf("Withdrawn on [Slack](%s): %s", w.slack, reason), "withdrew": key.seq}),
 	})
 	if err != nil {
-		slog.Warn("slack card deleted but not recorded on the board", "subject", subID, "card", key.card, "err", err)
+		slog.Warn("slack card withdrawn but not recorded on the board", "subject", subID, "card", key.card, "err", err)
 		return
 	}
 	delete(board.owed, key)
-	if w.slack != "" {
-		board.withdrawn[w.slack] = true
-		dropOwedSlack(board.owed, w.slack)
-	}
-	if w.waits != "" {
-		dropOwedWaits(board.owed, w.waits)
-	}
+	dropOwedSlack(board.owed, w.slack)
 	events, err := board.applyNew(ctx, db, subID)
 	if err != nil {
-		slog.Warn("refresh board after recording slack deletion", "subject", subID, "card", key.card, "err", err)
+		slog.Warn("refresh board after recording slack withdrawal", "subject", subID, "card", key.card, "err", err)
 		return
 	}
 	if slices.ContainsFunc(events, func(ev state.Event) bool { return ev.Seq != doneSeq }) {
@@ -464,7 +265,7 @@ func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, b
 func (m *slackMirror) settle(ctx context.Context, db *sql.DB, subID string, board *reducedBoard, owed map[owedCard]withdrawal) {
 	byEvent := func(a, b owedCard) int { return cmp.Or(cmp.Compare(a.seq, b.seq), cmp.Compare(a.card, b.card)) }
 	for _, key := range slices.SortedFunc(maps.Keys(owed), byEvent) {
-		m.tryDelete(ctx, db, subID, board, key)
+		m.tryWithdraw(ctx, db, subID, board, key)
 	}
 	board.mu.Lock()
 	defer board.mu.Unlock()

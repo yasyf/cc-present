@@ -111,8 +111,8 @@ func TestSlackAnswerSelectsResolvesAndRepliesOnce(t *testing.T) {
 			if !slices.Equal(sel.OptionIDs, tt.wantIDs) || sel.Other != tt.wantText {
 				t.Errorf("board selection = %v %q, want %v %q", sel.OptionIDs, sel.Other, tt.wantIDs, tt.wantText)
 			}
-			if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack != nil {
-				t.Errorf("card = %+v, want resolved with no Slack ref", card)
+			if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+				t.Errorf("card = %+v, want resolved keeping %q", card, slackPermalink)
 			}
 			replies := st.Interactions.Replies["step-3:merge"]
 			if len(replies) != 1 || !strings.Contains(replies[0].Md, "Answered on [Slack]("+slackPermalink+")") {
@@ -192,8 +192,8 @@ func TestASlackAnswerResolvesAnApprovalOrAnInputOnTheBoard(t *testing.T) {
 			if !tt.check(st) {
 				t.Errorf("board interactions %+v do not carry the answer", st.Interactions)
 			}
-			if card := cardOf(t, st, "c"); card.Status != slackcards.Resolved || card.Slack != nil {
-				t.Errorf("card = %+v, want resolved with no Slack ref", card)
+			if card := cardOf(t, st, "c"); card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+				t.Errorf("card = %+v, want resolved keeping %q", card, slackPermalink)
 			}
 		})
 	}
@@ -241,8 +241,8 @@ func TestABoardAnswerOnAnApprovalOrAnInputAnswersItsSlackCard(t *testing.T) {
 				t.Fatalf("cc-slack calls = %q, want %q", calls, want)
 			}
 			st := h.reduce(t)
-			if card := cardOf(t, st, "c"); card.Status != slackcards.Resolved || card.Slack != nil {
-				t.Errorf("card = %+v, want resolved with no Slack ref", card)
+			if card := cardOf(t, st, "c"); card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+				t.Errorf("card = %+v, want resolved keeping %q", card, slackPermalink)
 			}
 			if d := st.Interactions.Decisions["q"]; tt.name == "a rejection" && d.Note != "Not yet" {
 				t.Errorf("decision %+v lost the note the human wrote", d)
@@ -359,8 +359,8 @@ func TestBoardPickAnswersTheSlackCardOnce(t *testing.T) {
 		t.Fatalf("cc-slack calls = %q, want %q", calls, want)
 	}
 	st := h.reduce(t)
-	if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack != nil {
-		t.Fatalf("card = %+v, want resolved with no Slack ref", card)
+	if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+		t.Fatalf("card = %+v, want resolved keeping %q", card, slackPermalink)
 	}
 	if sel := st.Interactions.Choices["step-3:merge-answer"]; !slices.Equal(sel.OptionIDs, []string{"answer-1"}) {
 		t.Fatalf("board selection = %v, want the winning Merge recorded with the resolution", sel.OptionIDs)
@@ -392,8 +392,8 @@ func TestALaterAnswerOnAResolvedCardCorrectsTheRecordedOne(t *testing.T) {
 	if sel := st.Interactions.Choices["step-3:merge-answer"]; sel.Other != "Merge after the freeze" || len(sel.OptionIDs) != 0 {
 		t.Fatalf("selection = %+v, want the typed Other alone", sel)
 	}
-	if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack != nil {
-		t.Errorf("card = %+v, want it still resolved with no Slack ref", card)
+	if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+		t.Errorf("card = %+v, want it still resolved keeping %q", card, slackPermalink)
 	}
 	if calls != 1 {
 		t.Errorf("cc-slack was called %d times, want only the first answer", calls)
@@ -416,8 +416,8 @@ func TestBoardWriteInLosesToAnEarlierSlackAnswer(t *testing.T) {
 	if sel := st.Interactions.Choices["step-3:merge-answer"]; !slices.Equal(sel.OptionIDs, []string{"answer-2"}) || sel.Other != "" {
 		t.Errorf("board selection = %v %q, want Slack's Hold", sel.OptionIDs, sel.Other)
 	}
-	if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack != nil {
-		t.Errorf("card = %+v, want resolved with no Slack ref", card)
+	if card := cardOf(t, st, "step-3:merge"); card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+		t.Errorf("card = %+v, want resolved keeping %q", card, slackPermalink)
 	}
 	if replies := st.Interactions.Replies["step-3:merge"]; len(replies) != 1 || !strings.Contains(replies[0].Md, "answered first: **Hold**") {
 		t.Errorf("replies = %+v, want one naming Slack's answer", replies)
@@ -797,9 +797,9 @@ func TestASlackThreadIsFreeOnceItsBoardUnbindsIt(t *testing.T) {
 	}
 }
 
-func TestRewritingAResolvedCardDropsItsSlackPostAndRepliesStayOffSlack(t *testing.T) {
+func TestRewritingAResolvedCardKeepsItsSlackPostAndRepliesStayOnSlack(t *testing.T) {
 	h := newHarness(t)
-	f := &fakeDeleter{}
+	f := &fakeWithdrawer{}
 	mirrorTo(t, h, f)
 	sub := postSynced(t, h, syncedCardJSON)
 	answer := `{"waits":"step-3:merge","label":"Hold","at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`
@@ -821,27 +821,27 @@ func TestRewritingAResolvedCardDropsItsSlackPostAndRepliesStayOffSlack(t *testin
 		t.Fatalf("decode reworded %s: %v", res.Reworded, err)
 	}
 	rewordedCard, ok := blk.(*doc.Card)
-	if !ok || rewordedCard.Title != "Merge #41 today?" || rewordedCard.Status != slackcards.Resolved || rewordedCard.Slack != nil {
-		t.Fatalf("reworded card = %+v, want updated title, resolved, and no Slack ref", rewordedCard)
+	if !ok || rewordedCard.Title != "Merge #41 today?" || rewordedCard.Status != slackcards.Resolved || rewordedCard.Slack == nil || rewordedCard.Slack.URL != slackPermalink {
+		t.Fatalf("reworded card = %+v, want updated title, resolved, keeping %q", rewordedCard, slackPermalink)
 	}
 	card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge")
-	if card.Title != "Merge #41 today?" || card.Status != slackcards.Resolved || card.Slack != nil {
-		t.Fatalf("board card = %+v, want updated title, resolved, and no Slack ref", card)
+	if card.Title != "Merge #41 today?" || card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+		t.Fatalf("board card = %+v, want updated title, resolved, keeping %q", card, slackPermalink)
 	}
 	r := handleReply(slackWindow(h, body{BlockID: "step-3:merge", Md: "Noted."}))
 	var replyRes result
-	if err := json.Unmarshal(r.Body, &replyRes); err != nil || !r.OK || replyRes.Waits != "" {
-		t.Fatalf("reply on resolved card = %+v (%s), want no Slack card waits id", replyRes, r.Error)
+	if err := json.Unmarshal(r.Body, &replyRes); err != nil || !r.OK || replyRes.Waits != "step-3:merge" {
+		t.Fatalf("reply on resolved card = %+v (%s), want Slack card waits id", replyRes, r.Error)
 	}
-	if want := (deleteCall{"step-3:merge", slackPermalink}); !slices.Equal(f.made(), []deleteCall{want}) {
-		t.Fatalf("deletes = %+v, want only %+v", f.made(), want)
+	if got := f.made(); len(got) != 0 {
+		t.Fatalf("withdrawals = %+v, want none", got)
 	}
 }
 
-func TestATriageCardLeavesSlackOnlyOnceEveryItemIsDecided(t *testing.T) {
+func TestATriageCardRedrawsDoneInPlaceWhenEveryItemIsDecided(t *testing.T) {
 	t.Run("on the board", func(t *testing.T) {
 		h := newRestHarnessWith(t, triageCardDoc, emptyPackLoader(t))
-		f := &fakeDeleter{}
+		f := &fakeWithdrawer{}
 		mirrorStore(t, h.cc, f)
 		redrawn := make(chan slackcards.StatusCard, 4)
 		h.rs.postGroup = func(_ context.Context, _, _ string, card slackcards.StatusCard) (string, error) {
@@ -859,43 +859,29 @@ func TestATriageCardLeavesSlackOnlyOnceEveryItemIsDecided(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("the Slack card never redrew after the first tap")
 		}
-		if got := f.made(); len(got) != 0 {
-			t.Fatalf("deletes after one item = %+v, want none while open items remain", got)
-		}
 		if code := h.post(t, `{"subject":"board--abcd0000","nonce":"n2","interaction":{"type":"triage.decided","blockId":"tr","verdicts":{"mbp-1":{"verdict":"approved"},"pi-3":{"verdict":"rejected"}}}}`).Code; code != http.StatusOK {
 			t.Fatalf("final tap = %d, want 200", code)
 		}
-		waitFor(t, "the resolved triage card was never deleted from Slack", func() bool {
-			return len(deletedRepliesFrom(t, h.cc, h.id)) == 1
-		})
+		select {
+		case card := <-redrawn:
+			if card.Status != "done" || len(card.Rows) != 0 {
+				t.Fatalf("card = %+v, want done with no open rows", card)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the Slack card never redrew done after the final tap")
+		}
 		settledStore(t, h.cc, h.id)
-		if want := (deleteCall{"devices", slackPermalink}); !slices.Equal(f.made(), []deleteCall{want}) {
-			t.Fatalf("deletes = %+v, want %+v", f.made(), want)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("withdrawals = %+v, want none", got)
 		}
-		if got := deletedRepliesFrom(t, h.cc, h.id); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
-			t.Fatalf("deleted replies = %q, want one answering deletion", got)
-		}
-		if len(redrawn) != 0 {
-			t.Fatalf("postGroup called %d times on final resolve, want 0", len(redrawn))
-		}
-		card := cardOf(t, h.reduce(t), "devices")
-		if card.Status != slackcards.Resolved || card.Slack != nil {
-			t.Fatalf("card = %+v, want resolved on the board with no Slack ref", card)
-		}
-		if code := h.post(t, `{"subject":"board--abcd0000","nonce":"n3","interaction":{"type":"triage.decided","blockId":"tr","verdicts":{"mbp-1":{"verdict":"rejected"}}}}`).Code; code != http.StatusOK {
-			t.Fatalf("amendment = %d, want 200", code)
-		}
-		if err := h.rs.redrawGroupCards(t.Context(), h.id, &interaction{Type: EventTriageDecided, BlockID: "tr", Verdicts: map[string]triageEntry{"mbp-1": {Verdict: "rejected"}}}); err != nil {
-			t.Fatal(err)
-		}
-		if len(redrawn) != 0 || len(f.made()) != 1 {
-			t.Fatalf("after resolution: %d redraws, %d deletes; want 0 and 1", len(redrawn), len(f.made()))
+		if card := cardOf(t, h.reduce(t), "devices"); card.Slack == nil || card.Slack.URL != slackPermalink {
+			t.Fatalf("card = %+v, want Slack ref %q kept", card, slackPermalink)
 		}
 	})
 
 	t.Run("from Slack", func(t *testing.T) {
 		h := newHarness(t)
-		f := &fakeDeleter{}
+		f := &fakeWithdrawer{}
 		mirrorTo(t, h, f)
 		start := handleStart(h.hc(body{Doc: json.RawMessage(triageCardDoc)}), doc.NoPacks, nilDisplay, noChannel)
 		if !start.OK {
@@ -910,28 +896,18 @@ func TestATriageCardLeavesSlackOnlyOnceEveryItemIsDecided(t *testing.T) {
 		}
 		tap("mbp-1", "Approve", "2026-10-27T03:12:00Z")
 		tap("ipad-2", "Reject", "2026-10-27T03:13:00Z")
-		settled(t, h, start.SubjectID)
-		if got := f.made(); len(got) != 0 {
-			t.Fatalf("deletes with one item open = %+v, want none", got)
-		}
-		if card := cardOf(t, reduceSubject(t, h, start.SubjectID), "devices"); card.Status == slackcards.Resolved || card.Slack == nil {
-			t.Fatalf("card = %+v, want still open and synced", card)
-		}
 		tap("pi-3", "Approve", "2026-10-27T03:14:00Z")
 		settled(t, h, start.SubjectID)
-		if want := (deleteCall{"devices", slackPermalink}); !slices.Equal(f.made(), []deleteCall{want}) {
-			t.Fatalf("deletes = %+v, want %+v", f.made(), want)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("withdrawals = %+v, want none", got)
 		}
-		if got := deletedReplies(t, h, start.SubjectID); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
-			t.Fatalf("deleted replies = %q, want one answering deletion", got)
-		}
-		if card := cardOf(t, reduceSubject(t, h, start.SubjectID), "devices"); card.Status != slackcards.Resolved || card.Slack != nil {
-			t.Fatalf("card = %+v, want resolved on the board with no Slack ref", card)
+		if card := cardOf(t, reduceSubject(t, h, start.SubjectID), "devices"); card.Slack == nil || card.Slack.URL != slackPermalink {
+			t.Fatalf("card = %+v, want Slack ref %q kept", card, slackPermalink)
 		}
 	})
 }
 
-func TestAPRGroupsSlackCardLeavesSlackOnlyOnceEveryPRInItsGroupIsDecided(t *testing.T) {
+func TestAPRGroupsSlackCardRedrawsDoneInPlaceWhenEveryPRInItsGroupIsDecided(t *testing.T) {
 	const twoGroupDoc = `{"version":1,"title":"T","blocks":[{"id":"pg","type":"pr-groups","repo":"a/b","slack":"1792842193.708029","groups":[` +
 		`{"id":"g1","title":"G1","summary":"S1.","prs":[` +
 		`{"number":8,"head":"abc1234","title":"T8","change":"C.","plan":"P.","risk":"R.","review":"V.","blocker":"B."},` +
@@ -941,16 +917,8 @@ func TestAPRGroupsSlackCardLeavesSlackOnlyOnceEveryPRInItsGroupIsDecided(t *test
 
 	t.Run("on the board", func(t *testing.T) {
 		h := newRestHarnessWith(t, twoGroupDoc, emptyPackLoader(t))
-		f := &fakeDeleter{}
-		looked := make(chan lookupCall, 4)
-		l := &fakeLookup{fn: func(session, thread string, card slackcards.StatusCard) (string, error) {
-			looked <- lookupCall{session, thread, card}
-			if len(f.made()) > 0 {
-				return "", nil
-			}
-			return slackPermalink, nil
-		}}
-		mirrorStoreWithLookup(t, h.cc, f, l.lookup)
+		f := &fakeWithdrawer{}
+		mirrorStore(t, h.cc, f)
 		redrawn := make(chan slackcards.StatusCard, 4)
 		h.rs.postGroup = func(_ context.Context, _, _ string, card slackcards.StatusCard) (string, error) {
 			redrawn <- card
@@ -961,219 +929,32 @@ func TestAPRGroupsSlackCardLeavesSlackOnlyOnceEveryPRInItsGroupIsDecided(t *test
 		}
 		select {
 		case card := <-redrawn:
-			if card.Group != "pg:g1" || card.Parent != "pg:g1" || card.Status != "needs_you" || len(card.Rows) != 1 || card.Rows[0].ID != "pg:9:def5678" {
+			if card.Group != "pg:g1" || card.Status != "needs_you" || len(card.Rows) != 1 || card.Rows[0].ID != "pg:9:def5678" {
 				t.Fatalf("card = %+v, want pg:g1 still asking PR 9", card)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("the Slack group card never redrew after the first tap")
 		}
-		if got := l.made(); len(got) != 0 {
-			t.Fatalf("lookups with PR 9 open = %+v, want none", got)
-		}
-		if got := f.made(); len(got) != 0 {
-			t.Fatalf("deletes with PR 9 open = %+v, want none", got)
-		}
 		if code := h.post(t, `{"subject":"board--abcd0000","nonce":"n2","interaction":{"type":"triage.decided","blockId":"pg","verdicts":{"9":{"verdict":"approved","head":"def5678"}}}}`).Code; code != http.StatusOK {
 			t.Fatalf("second tap = %d, want 200", code)
 		}
 		select {
-		case call := <-looked:
-			if call.session != "s1" || call.thread != "1792842193.708029" || call.card.Group != "pg:g1" || call.card.Status != "done" || len(call.card.Rows) != 0 {
-				t.Fatalf("lookup = %+v, want pg:g1 done with no open rows on s1/1792842193.708029", call)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("the closed group never looked up its Slack card")
-		}
-		waitFor(t, "the resolved pr-groups card was never deleted from Slack", func() bool {
-			return len(deletedRepliesFrom(t, h.cc, h.id)) == 1
-		})
-		settledStore(t, h.cc, h.id)
-		if len(redrawn) != 0 {
-			t.Fatalf("postGroup called %d times on final close, want 0", len(redrawn))
-		}
-		if want := (deleteCall{"pg:g1", slackPermalink}); !slices.Equal(f.made(), []deleteCall{want}) {
-			t.Fatalf("deletes = %+v, want only %+v", f.made(), want)
-		}
-		replies := replyRecordsFrom(t, h.cc, h.id)
-		if len(replies) != 2 {
-			t.Fatalf("replies = %+v, want one owed reply and one deletion reply", replies)
-		}
-		owed, done := replies[0], replies[1]
-		if owed.blockID != "pg" || owed.slack != "" || owed.waits != "pg:g1" || owed.md != "Answered on the board" {
-			t.Fatalf("owed reply = %+v, want pg/pg:g1 with no slack", owed)
-		}
-		if done.blockID != "pg" || done.md != "Deleted from Slack: answered" || done.withdrew != owed.seq || done.slack != slackPermalink {
-			t.Fatalf("done reply = %+v, want answered deletion withdrawing seq %d with %q", done, owed.seq, slackPermalink)
-		}
-		if code := h.post(t, `{"subject":"board--abcd0000","nonce":"n3","interaction":{"type":"triage.decided","blockId":"pg","verdicts":{"9":{"verdict":"rejected","head":"def5678"}}}}`).Code; code != http.StatusOK {
-			t.Fatalf("correction = %d, want 200", code)
-		}
-		select {
-		case <-looked:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the redraw goroutine never ran on correction")
-		}
-		settledStore(t, h.cc, h.id)
-		if err := h.rs.redrawGroupCards(t.Context(), h.id, &interaction{Type: EventTriageDecided, BlockID: "pg", Verdicts: map[string]triageEntry{"9": {Verdict: "rejected", Head: "def5678"}}}); err != nil {
-			t.Fatal(err)
-		}
-		settledStore(t, h.cc, h.id)
-		if len(redrawn) != 0 {
-			t.Fatalf("postGroup called %d times on correction, want 0", len(redrawn))
-		}
-		if got := f.made(); len(got) != 1 {
-			t.Fatalf("deletes after correction = %+v, want still 1", got)
-		}
-	})
-
-	t.Run("on the board retries a failed lookup on the next event", func(t *testing.T) {
-		h := newRestHarnessWith(t, twoGroupDoc, emptyPackLoader(t))
-		f := &fakeDeleter{}
-		l := &fakeLookup{fail: 1, permalink: slackPermalink}
-		mirrorStoreWithLookup(t, h.cc, f, l.lookup)
-		h.rs.postGroup = func(_ context.Context, _, _ string, _ slackcards.StatusCard) (string, error) {
-			t.Error("postGroup called for a closed group")
-			return "", nil
-		}
-		if code := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"triage.decided","blockId":"pg","verdicts":{"8":{"verdict":"approved","head":"abc1234"},"9":{"verdict":"approved","head":"def5678"}}}}`).Code; code != http.StatusOK {
-			t.Fatalf("closing tap = %d, want 200", code)
-		}
-		waitFor(t, "the failed lookup never ran", func() bool {
-			return len(l.made()) == 1
-		})
-		settledStore(t, h.cc, h.id)
-		if got := f.made(); len(got) != 0 {
-			t.Fatalf("deletes after failed lookup = %+v, want none", got)
-		}
-		if got := deletedRepliesFrom(t, h.cc, h.id); len(got) != 0 {
-			t.Fatalf("deleted replies after failed lookup = %q, want none", got)
-		}
-
-		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
-			SubjectID: h.id, Origin: ccevent.OriginAgent, Type: EventRoundStarted,
-			Payload: roundStartedPayload("next"),
-		}); err != nil {
-			t.Fatal(err)
-		}
-		board, err := caughtUp(context.Background(), h.cc.DB(), h.id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		board.mu.Unlock()
-		settledStore(t, h.cc, h.id)
-
-		if got := l.made(); len(got) != 2 {
-			t.Fatalf("lookups = %d, want 1 failure and 1 retry", len(got))
-		}
-		if want := (deleteCall{"pg:g1", slackPermalink}); !slices.Equal(f.made(), []deleteCall{want}) {
-			t.Fatalf("deletes = %+v, want only %+v", f.made(), want)
-		}
-		replies := replyRecordsFrom(t, h.cc, h.id)
-		if len(replies) != 2 {
-			t.Fatalf("replies = %+v, want one owed reply and one deletion reply", replies)
-		}
-		owed, done := replies[0], replies[1]
-		if owed.blockID != "pg" || owed.slack != "" || owed.waits != "pg:g1" {
-			t.Fatalf("owed reply = %+v, want pg/pg:g1 with no slack", owed)
-		}
-		if done.blockID != "pg" || done.md != "Deleted from Slack: answered" || done.withdrew != owed.seq || done.slack != slackPermalink {
-			t.Fatalf("done reply = %+v, want answered deletion withdrawing seq %d with %q", done, owed.seq, slackPermalink)
-		}
-
-		forgetBoardsExcept(h.cc.DB(), nil)
-		board, err = caughtUp(context.Background(), h.cc.DB(), h.id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		board.mu.Unlock()
-		settledStore(t, h.cc, h.id)
-		if len(l.made()) != 2 || len(f.made()) != 1 {
-			t.Fatalf("after restart: %d lookups, %d deletes; want 2 and 1", len(l.made()), len(f.made()))
-		}
-	})
-
-	t.Run("on the board records done once when the group was never posted", func(t *testing.T) {
-		h := newRestHarnessWith(t, twoGroupDoc, emptyPackLoader(t))
-		f := &fakeDeleter{}
-		l := &fakeLookup{permalink: ""}
-		mirrorStoreWithLookup(t, h.cc, f, l.lookup)
-		h.rs.postGroup = func(_ context.Context, _, _ string, _ slackcards.StatusCard) (string, error) {
-			t.Error("postGroup called for a closed group")
-			return "", nil
-		}
-		if code := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"triage.decided","blockId":"pg","verdicts":{"8":{"verdict":"approved","head":"abc1234"},"9":{"verdict":"approved","head":"def5678"}}}}`).Code; code != http.StatusOK {
-			t.Fatalf("closing tap = %d, want 200", code)
-		}
-		waitFor(t, "the never-posted group was never recorded done", func() bool {
-			return len(deletedRepliesFrom(t, h.cc, h.id)) == 1
-		})
-		settledStore(t, h.cc, h.id)
-		if got := l.made(); len(got) != 1 {
-			t.Fatalf("lookups = %d, want 1", len(got))
-		}
-		if got := f.made(); len(got) != 0 {
-			t.Fatalf("deletes = %+v, want none when the group was never posted", got)
-		}
-		replies := replyRecordsFrom(t, h.cc, h.id)
-		if len(replies) != 2 {
-			t.Fatalf("replies = %+v, want one owed reply and one done reply", replies)
-		}
-		owed, done := replies[0], replies[1]
-		if owed.blockID != "pg" || owed.slack != "" || owed.waits != "pg:g1" {
-			t.Fatalf("owed reply = %+v, want pg/pg:g1 with no slack", owed)
-		}
-		if done.blockID != "pg" || done.md != "Deleted from Slack: answered" || done.withdrew != owed.seq || done.slack != "" {
-			t.Fatalf("done reply = %+v, want done withdrawing seq %d with no slack", done, owed.seq)
-		}
-
-		forgetBoardsExcept(h.cc.DB(), nil)
-		board, err := caughtUp(context.Background(), h.cc.DB(), h.id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		board.mu.Unlock()
-		settledStore(t, h.cc, h.id)
-		if len(l.made()) != 1 || len(f.made()) != 0 || len(deletedRepliesFrom(t, h.cc, h.id)) != 1 {
-			t.Fatalf("after restart: %d lookups, %d deletes, %d done replies; want 1, 0, 1", len(l.made()), len(f.made()), len(deletedRepliesFrom(t, h.cc, h.id)))
-		}
-	})
-
-	t.Run("a group with open rows makes no lookup and no delete", func(t *testing.T) {
-		h := newRestHarnessWith(t, twoGroupDoc, emptyPackLoader(t))
-		f := &fakeDeleter{}
-		l := &fakeLookup{permalink: slackPermalink}
-		mirrorStoreWithLookup(t, h.cc, f, l.lookup)
-		redrawn := make(chan slackcards.StatusCard, 2)
-		h.rs.postGroup = func(_ context.Context, _, _ string, card slackcards.StatusCard) (string, error) {
-			redrawn <- card
-			return slackPermalink, nil
-		}
-		if code := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"triage.decided","blockId":"pg","verdicts":{"8":{"verdict":"approved","head":"abc1234"}}}}`).Code; code != http.StatusOK {
-			t.Fatalf("tap = %d, want 200", code)
-		}
-		select {
 		case card := <-redrawn:
-			if card.Group != "pg:g1" || len(card.Rows) != 1 || card.Rows[0].ID != "pg:9:def5678" {
-				t.Fatalf("card = %+v, want pg:g1 still asking PR 9", card)
+			if card.Group != "pg:g1" || card.Status != "done" || len(card.Rows) != 0 {
+				t.Fatalf("card = %+v, want pg:g1 done with no open rows", card)
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatal("the Slack group card never redrew after the tap")
+			t.Fatal("the Slack group card never redrew done after the second tap")
 		}
 		settledStore(t, h.cc, h.id)
-		if got := l.made(); len(got) != 0 {
-			t.Fatalf("lookups = %+v, want none while PR 9 is open", got)
-		}
 		if got := f.made(); len(got) != 0 {
-			t.Fatalf("deletes = %+v, want none while PR 9 is open", got)
-		}
-		if got := replyRecordsFrom(t, h.cc, h.id); len(got) != 0 {
-			t.Fatalf("replies = %+v, want none while PR 9 is open", got)
+			t.Fatalf("withdrawals = %+v, want none", got)
 		}
 	})
 
 	t.Run("from Slack", func(t *testing.T) {
 		h := newHarness(t)
-		f := &fakeDeleter{}
+		f := &fakeWithdrawer{}
 		mirrorTo(t, h, f)
 		start := handleStart(h.hc(body{Doc: json.RawMessage(twoGroupDoc)}), doc.NoPacks, nilDisplay, noChannel)
 		if !start.OK {
@@ -1187,78 +968,13 @@ func TestAPRGroupsSlackCardLeavesSlackOnlyOnceEveryPRInItsGroupIsDecided(t *test
 			}
 		}
 		tap("pg:8:abc1234", "2026-10-27T03:12:00Z")
+		tap("pg:9:def5678", "2026-10-27T03:13:00Z")
 		settled(t, h, start.SubjectID)
 		if got := f.made(); len(got) != 0 {
-			t.Fatalf("deletes with PR 9 open = %+v, want none", got)
+			t.Fatalf("withdrawals = %+v, want none", got)
 		}
 		if got := replyRecordsFrom(t, h.cc, start.SubjectID); len(got) != 0 {
-			t.Fatalf("replies with PR 9 open = %+v, want none", got)
-		}
-		tap("pg:9:def5678", "2026-10-27T03:13:00Z")
-		settled(t, h, start.SubjectID)
-		if want := (deleteCall{"pg:g1", slackPermalink}); !slices.Equal(f.made(), []deleteCall{want}) {
-			t.Fatalf("deletes = %+v, want only %+v", f.made(), want)
-		}
-		replies := replyRecordsFrom(t, h.cc, start.SubjectID)
-		if len(replies) != 2 {
-			t.Fatalf("replies = %+v, want one owed reply and one deletion reply", replies)
-		}
-		owed, done := replies[0], replies[1]
-		if owed.blockID != "pg" || owed.slack != slackPermalink || owed.waits != "pg:g1" || !strings.Contains(owed.md, "Answered on [Slack]("+slackPermalink+")") {
-			t.Fatalf("owed reply = %+v, want pg/pg:g1 carrying %q", owed, slackPermalink)
-		}
-		if done.blockID != "pg" || done.md != "Deleted from Slack: answered" || done.withdrew != owed.seq || done.slack != slackPermalink {
-			t.Fatalf("done reply = %+v, want answered deletion withdrawing seq %d", done, owed.seq)
-		}
-	})
-
-	t.Run("from Slack retries a failed delete", func(t *testing.T) {
-		h := newHarness(t)
-		f := &fakeDeleter{fail: 1}
-		mirrorTo(t, h, f)
-		start := handleStart(h.hc(body{Doc: json.RawMessage(twoGroupDoc)}), doc.NoPacks, nilDisplay, noChannel)
-		if !start.OK {
-			t.Fatal(start.Error)
-		}
-		tap := func(row, at string) {
-			t.Helper()
-			raw := `{"row":"` + row + `","label":"Approve","at":"` + at + `","permalink":"` + slackPermalink + `"}`
-			if r := handleSlackDecided(h.hc(body{Answer: json.RawMessage(raw)})); !r.OK {
-				t.Fatal(r.Error)
-			}
-		}
-		tap("pg:8:abc1234", "2026-10-27T03:12:00Z")
-		tap("pg:9:def5678", "2026-10-27T03:13:00Z")
-		settled(t, h, start.SubjectID)
-		if got := deletedReplies(t, h, start.SubjectID); len(got) != 0 {
-			t.Fatalf("a failed delete was recorded as deleted: %q", got)
-		}
-		if r := handleUpsertBlock(h.hc(body{Block: json.RawMessage(`{"id":"note","type":"markdown","md":"context"}`), Round: "current"}), doc.NoPacks); !r.OK {
-			t.Fatal(r.Error)
-		}
-		board, err := caughtUp(context.Background(), h.cc.DB(), start.SubjectID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		board.mu.Unlock()
-		settled(t, h, start.SubjectID)
-		want := deleteCall{"pg:g1", slackPermalink}
-		if got := f.made(); !slices.Equal(got, []deleteCall{want, want}) {
-			t.Fatalf("deletes = %+v, want one failure and one retry of %+v", got, want)
-		}
-		if got := deletedReplies(t, h, start.SubjectID); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
-			t.Fatalf("deleted replies = %q, want one after retry", got)
-		}
-
-		forgetBoardsExcept(h.cc.DB(), nil)
-		board, err = caughtUp(context.Background(), h.cc.DB(), start.SubjectID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		board.mu.Unlock()
-		settled(t, h, start.SubjectID)
-		if got := f.made(); len(got) != 2 {
-			t.Fatalf("deletes after restart = %+v, want no extra delete", got)
+			t.Fatalf("replies = %+v, want none", got)
 		}
 	})
 }

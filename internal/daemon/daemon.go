@@ -26,7 +26,6 @@ import (
 	"github.com/yasyf/cc-present/internal/assets"
 	"github.com/yasyf/cc-present/internal/doc"
 	"github.com/yasyf/cc-present/internal/packs"
-	"github.com/yasyf/cc-present/internal/slackcards"
 	"github.com/yasyf/cc-present/internal/state"
 )
 
@@ -83,7 +82,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 			if err := ast.Prepare(); err != nil {
 				return err
 			}
-			mirrors.Store(s.DB(), &slackMirror{append: s.Append, delete: ccSlackCardDelete, lookup: slackcards.PostGroupCard, timeout: slackCallTimeout})
+			mirrors.Store(s.DB(), &slackMirror{append: s.Append, withdraw: ccSlackCardWithdraw, timeout: slackCallTimeout})
 			s.Background(func(ctx context.Context) {
 				if err := warmBoards(ctx, s.DB()); err != nil {
 					slog.Warn("warm board cache", "err", err)
@@ -290,7 +289,7 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d, board.withdrawn), w),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st, d, board.withdrawn), w),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -363,7 +362,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d, board.withdrawn), b.Writer),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st, d, board.withdrawn), b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -552,7 +551,7 @@ func handleRemoveBlock(hc ccd.HandlerCtx) ccd.Reply {
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventBlockRemoved,
-		Payload: blockRemovedPayload(b.ID, mirroredCopy(loc.Block, board.withdrawn), b.Reason, b.ReplacedBy, b.Writer),
+		Payload: blockRemovedPayload(b.ID, withdrawnCopy(st, loc.Block, board.withdrawn), b.Reason, b.ReplacedBy, b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -951,15 +950,6 @@ func blockUpsertedPayload(rawBlock json.RawMessage, after string, w Writer) json
 		After string          `json:"after,omitempty"`
 		writtenBy
 	}{rawBlock, after, by(w)})
-}
-
-func cardSettledPayload(rawBlock json.RawMessage, slack, reason string, w Writer) json.RawMessage {
-	return mustJSON(struct {
-		Block  json.RawMessage `json:"block"`
-		Slack  string          `json:"slack,omitempty"`
-		Reason string          `json:"reason,omitempty"`
-		writtenBy
-	}{rawBlock, slack, reason, by(w)})
 }
 
 func blockRemovedPayload(id, slack, reason, replacedBy string, w Writer) json.RawMessage {
