@@ -11,6 +11,14 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled]
+    paths-ignore:
+      - 'ios/**'
+      - 'Package.swift'
+      - '.github/workflows/ci-ios.yml'
+      - '.github/workflows/testflight-ios.yml'
+      - '.github/workflows/guides.yml'
+      - '.github/workflows/autobump.yml'
+      - '.github/workflows/release.yml'
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
