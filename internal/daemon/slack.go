@@ -75,6 +75,7 @@ func handleSlackCard(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) c
 	defer board.mu.Unlock()
 	st := &board.st
 	cardJSON := b.Block
+	stripped := stripWithdrawnSlack([]doc.Block{card}, board.withdrawn)
 	if b.Posted {
 		loc, ok := doc.Locate(st.Doc, card.ID)
 		current, isCard := loc.Block.(*doc.Card)
@@ -82,8 +83,15 @@ func handleSlackCard(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) c
 			return errReply(fmt.Sprintf("card %q left the board while its Slack card posted", card.ID))
 		}
 		bound := *current
-		bound.Slack = card.Slack
-		card, cardJSON = &bound, mustJSON(&bound)
+		if card.Slack != nil {
+			bound.Slack = card.Slack
+		}
+		card, stripped = &bound, true
+	}
+	if keepLiveSlack(st.Doc, []doc.Block{card}, board.withdrawn) || stripped {
+		if cardJSON, err = json.Marshal(card); err != nil {
+			return errReply(err.Error())
+		}
 	}
 	if err := admitCard(hc, sub.ID, st, board.retired, card); err != nil {
 		return errReply(err.Error())

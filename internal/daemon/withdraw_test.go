@@ -1135,3 +1135,72 @@ func TestAnEventMidSettleRetriesAFailedDelete(t *testing.T) {
 		}
 	})
 }
+
+func TestSlackCardDropsWithdrawnBindingAndStoresANewPermalink(t *testing.T) {
+	const secondPermalink = "https://example.slack.com/archives/D1/p1800000002000200"
+	secondCard := strings.Replace(syncedCardJSON, slackPermalink, secondPermalink, 1)
+
+	t.Run("unposted replay", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+		if r := handleRemoveBlock(slackWindow(h, body{ID: "step-3:merge"})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := deletedReplies(t, h, sub); len(got) != 1 {
+			t.Fatalf("deleted replies = %q, want 1", got)
+		}
+
+		if r := handleSlackCard(slackWindow(h, body{Block: json.RawMessage(syncedCardJSON)}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		if card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge"); card.Slack != nil {
+			t.Fatalf("card = %+v, want no Slack ref after replaying withdrawn URL", card)
+		}
+
+		if r := handleSlackCard(slackWindow(h, body{Block: json.RawMessage(secondCard)}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		if card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge"); card.Slack == nil || card.Slack.URL != secondPermalink {
+			t.Fatalf("card = %+v, want Slack ref %q", card, secondPermalink)
+		}
+	})
+
+	t.Run("posted replay", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+		if r := handleRemoveBlock(slackWindow(h, body{ID: "step-3:merge"})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		unlinked := strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, "", 1)
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(unlinked)}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+
+		if r := handleSlackCard(slackWindow(h, body{Block: json.RawMessage(syncedCardJSON), Posted: true}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		if card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge"); card.Slack != nil {
+			t.Fatalf("card = %+v, want no Slack ref after replaying withdrawn URL", card)
+		}
+
+		if r := handleSlackCard(slackWindow(h, body{Block: json.RawMessage(secondCard), Posted: true}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		if card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge"); card.Slack == nil || card.Slack.URL != secondPermalink {
+			t.Fatalf("card = %+v, want Slack ref %q", card, secondPermalink)
+		}
+
+		if r := handleSlackCard(slackWindow(h, body{Block: json.RawMessage(syncedCardJSON), Posted: true}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		if card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge"); card.Slack == nil || card.Slack.URL != secondPermalink {
+			t.Fatalf("card = %+v, want live Slack ref %q kept after delayed withdrawn replay", card, secondPermalink)
+		}
+	})
+}
