@@ -18,6 +18,7 @@ import (
 
 	"github.com/yasyf/cc-present/internal/doc"
 	"github.com/yasyf/cc-present/internal/slackcards"
+	"github.com/yasyf/cc-present/internal/state"
 )
 
 type deleteCall struct {
@@ -47,9 +48,52 @@ func (f *fakeDeleter) made() []deleteCall {
 	return append([]deleteCall(nil), f.calls...)
 }
 
+type lookupCall struct {
+	session, thread string
+	card            slackcards.StatusCard
+}
+
+type fakeLookup struct {
+	mu        sync.Mutex
+	calls     []lookupCall
+	fail      int
+	permalink string
+	fn        func(session, thread string, card slackcards.StatusCard) (string, error)
+}
+
+func (f *fakeLookup) lookup(_ context.Context, session, thread string, card slackcards.StatusCard) (string, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, lookupCall{session, thread, card})
+	fn := f.fn
+	if fn == nil {
+		if f.fail > 0 {
+			f.fail--
+			f.mu.Unlock()
+			return "", errors.New("cc-slack is not running")
+		}
+		permalink := f.permalink
+		f.mu.Unlock()
+		return permalink, nil
+	}
+	f.mu.Unlock()
+	return fn(session, thread, card)
+}
+
+func (f *fakeLookup) made() []lookupCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]lookupCall(nil), f.calls...)
+}
+
 func mirrorStore(t *testing.T, cc *ccstore.Store, f *fakeDeleter) {
 	t.Helper()
 	mirrors.Store(cc.DB(), &slackMirror{append: cc.AppendEvent, delete: f.delete})
+	t.Cleanup(func() { mirrors.Delete(cc.DB()) })
+}
+
+func mirrorStoreWithLookup(t *testing.T, cc *ccstore.Store, f *fakeDeleter, l groupPoster) {
+	t.Helper()
+	mirrors.Store(cc.DB(), &slackMirror{append: cc.AppendEvent, delete: f.delete, lookup: l})
 	t.Cleanup(func() { mirrors.Delete(cc.DB()) })
 }
 
@@ -1203,4 +1247,39 @@ func TestSlackCardDropsWithdrawnBindingAndStoresANewPermalink(t *testing.T) {
 			t.Fatalf("card = %+v, want live Slack ref %q kept after delayed withdrawn replay", card, secondPermalink)
 		}
 	})
+}
+
+func TestTrackWithdrawalsDedupesWaitsWithoutSlack(t *testing.T) {
+	owed := map[owedCard]withdrawal{}
+	withdrawn := map[string]bool{}
+	events := []state.Event{
+		{Seq: 1, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r1", "blockId": "pg", "md": "Answered on the board", "waits": "pg:g1", "reason": answeredWithdrawReason})},
+		{Seq: 2, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r2", "blockId": "pg", "md": "Answered on the board", "waits": "pg:g1", "reason": answeredWithdrawReason})},
+	}
+	if err := trackWithdrawals(events, owed, withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	want := owedCard{seq: 1, card: "pg"}
+	if len(owed) != 1 || owed[want] != (withdrawal{waits: "pg:g1", reason: answeredWithdrawReason, answered: true}) {
+		t.Fatalf("owed = %+v, want single entry at %+v", owed, want)
+	}
+	done := []state.Event{
+		{Seq: 3, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r3", "blockId": "pg", "md": "Deleted from Slack: answered", "withdrew": 1, "slack": slackPermalink, "waits": "pg:g1"})},
+	}
+	if err := trackWithdrawals(done, owed, withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	if len(owed) != 0 || !withdrawn[slackPermalink] {
+		t.Fatalf("after done: owed = %+v, withdrawn = %+v; want empty owed and %q withdrawn", owed, withdrawn, slackPermalink)
+	}
+	reclosed := []state.Event{
+		{Seq: 4, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r4", "blockId": "pg", "md": "Answered on the board", "waits": "pg:g1", "reason": answeredWithdrawReason})},
+	}
+	if err := trackWithdrawals(reclosed, owed, withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	wantNext := owedCard{seq: 4, card: "pg"}
+	if len(owed) != 1 || owed[wantNext] != (withdrawal{waits: "pg:g1", reason: answeredWithdrawReason, answered: true}) {
+		t.Fatalf("after reclose: owed = %+v, want single entry at %+v", owed, wantNext)
+	}
 }

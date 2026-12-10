@@ -588,9 +588,12 @@ func (rs *restServer) postGroups(ctx context.Context, subID, blockID, thread str
 	if len(groups) == 0 {
 		return nil
 	}
-	var session sql.NullString
-	if err := rs.db().QueryRowContext(ctx, `SELECT session_id FROM subjects WHERE id=?`, subID).Scan(&session); err != nil {
-		return fmt.Errorf("read subject session: %w", err)
+	var session string
+	if slices.ContainsFunc(groups, groupOpen) {
+		var err error
+		if session, err = subjectSession(ctx, rs.db(), subID); err != nil {
+			return err
+		}
 	}
 	var errs []error
 	for _, cards := range groups {
@@ -598,21 +601,13 @@ func (rs *restServer) postGroups(ctx context.Context, subID, blockID, thread str
 			continue
 		}
 		if !groupOpen(cards) {
-			permalink, err := rs.postGroup(ctx, session.String, thread, cards[0])
-			if err != nil {
+			if err := rs.oweGroupDelete(ctx, subID, blockID, cards[0].Group, "Answered on the board"); err != nil {
 				errs = append(errs, err)
-				continue
-			}
-			if permalink != "" {
-				note := fmt.Sprintf("Answered on the board ([Slack](%s))", permalink)
-				if err := rs.oweGroupDelete(ctx, subID, blockID, cards[0].Group, permalink, note); err != nil {
-					errs = append(errs, err)
-				}
 			}
 			continue
 		}
 		for _, card := range cards {
-			if _, err := rs.postGroup(ctx, session.String, thread, card); err != nil {
+			if _, err := rs.postGroup(ctx, session, thread, card); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -620,7 +615,7 @@ func (rs *restServer) postGroups(ctx context.Context, subID, blockID, thread str
 	return errors.Join(errs...)
 }
 
-func (rs *restServer) oweGroupDelete(ctx context.Context, subID, blockID, waits, permalink, note string) error {
+func (rs *restServer) oweGroupDelete(ctx context.Context, subID, blockID, waits, note string) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	board, err := caughtUp(ctx, rs.db(), subID)
@@ -633,26 +628,29 @@ func (rs *restServer) oweGroupDelete(ctx context.Context, subID, blockID, waits,
 		return nil
 	}
 	g, ok := loc.Block.(*doc.PRGroups)
-	if !ok || !groupClosed(g, waits, board.st.Interactions.Triage[g.ID]) {
+	if !ok || g.Thread() == "" || !groupClosed(g, waits, board.st.Interactions.Triage[g.ID]) {
 		return nil
 	}
-	return oweGroupDeleteLocked(ctx, rs.db(), rs.append, board, subID, blockID, waits, permalink, note)
+	return oweGroupDeleteLocked(ctx, rs.db(), rs.append, board, subID, blockID, waits, "", note)
 }
 
 func oweGroupDeleteLocked(ctx context.Context, db *sql.DB, appendFn ccd.AppendFunc, board *reducedBoard, subID, blockID, waits, permalink, note string) error {
-	if permalink == "" || board.withdrawn[permalink] || owedHasSlack(board.owed, permalink) {
+	switch {
+	case permalink != "" && (board.withdrawn[permalink] || owedHasSlack(board.owed, permalink)):
+		return nil
+	case permalink == "" && owedHasWaits(board.owed, waits):
 		return nil
 	}
 	if _, err := appendEvent(ctx, appendFn, &ccevent.Event{
 		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
-		Payload: mustJSON(map[string]string{
-			"id":      randomHex(4),
-			"blockId": blockID,
-			"md":      note,
-			"slack":   permalink,
-			"waits":   waits,
-			"reason":  answeredWithdrawReason,
-		}),
+		Payload: mustJSON(struct {
+			ID      string `json:"id"`
+			BlockID string `json:"blockId"`
+			Md      string `json:"md"`
+			Slack   string `json:"slack,omitempty"`
+			Waits   string `json:"waits"`
+			Reason  string `json:"reason"`
+		}{randomHex(4), blockID, note, permalink, waits, answeredWithdrawReason}),
 	}); err != nil {
 		return err
 	}
@@ -674,6 +672,14 @@ func triageSettled(tr *doc.Triage, verdicts map[string]state.Decision) bool {
 
 func groupOpen(cards []slackcards.StatusCard) bool {
 	return slices.ContainsFunc(cards, func(c slackcards.StatusCard) bool { return len(c.Rows) > 0 })
+}
+
+func subjectSession(ctx context.Context, db *sql.DB, subID string) (string, error) {
+	var session sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT session_id FROM subjects WHERE id=?`, subID).Scan(&session); err != nil {
+		return "", fmt.Errorf("read subject session: %w", err)
+	}
+	return session.String, nil
 }
 
 func subjectSlug(ctx context.Context, db *sql.DB, subID string) (string, error) {

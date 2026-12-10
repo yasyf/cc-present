@@ -26,6 +26,7 @@ import (
 	"github.com/yasyf/cc-present/internal/assets"
 	"github.com/yasyf/cc-present/internal/doc"
 	"github.com/yasyf/cc-present/internal/packs"
+	"github.com/yasyf/cc-present/internal/slackcards"
 	"github.com/yasyf/cc-present/internal/state"
 )
 
@@ -82,7 +83,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 			if err := ast.Prepare(); err != nil {
 				return err
 			}
-			mirrors.Store(s.DB(), &slackMirror{append: s.Append, delete: ccSlackCardDelete})
+			mirrors.Store(s.DB(), &slackMirror{append: s.Append, delete: ccSlackCardDelete, lookup: slackcards.PostGroupCard})
 			s.Background(func(ctx context.Context) {
 				if err := warmBoards(ctx, s.DB()); err != nil {
 					slog.Warn("warm board cache", "err", err)
