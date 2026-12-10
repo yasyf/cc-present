@@ -87,13 +87,13 @@ func (f *fakeLookup) made() []lookupCall {
 
 func mirrorStore(t *testing.T, cc *ccstore.Store, f *fakeDeleter) {
 	t.Helper()
-	mirrors.Store(cc.DB(), &slackMirror{append: cc.AppendEvent, delete: f.delete})
+	mirrors.Store(cc.DB(), &slackMirror{append: cc.AppendEvent, delete: f.delete, timeout: slackCallTimeout})
 	t.Cleanup(func() { mirrors.Delete(cc.DB()) })
 }
 
 func mirrorStoreWithLookup(t *testing.T, cc *ccstore.Store, f *fakeDeleter, l groupPoster) {
 	t.Helper()
-	mirrors.Store(cc.DB(), &slackMirror{append: cc.AppendEvent, delete: f.delete, lookup: l})
+	mirrors.Store(cc.DB(), &slackMirror{append: cc.AppendEvent, delete: f.delete, lookup: l, timeout: slackCallTimeout})
 	t.Cleanup(func() { mirrors.Delete(cc.DB()) })
 }
 
@@ -728,7 +728,8 @@ func TestTwoBoardsSettlingAtOnceSerializeDeletes(t *testing.T) {
 	var mu sync.Mutex
 	var calls []deleteCall
 	mirrors.Store(h.cc.DB(), &slackMirror{
-		append: h.cc.AppendEvent,
+		append:  h.cc.AppendEvent,
+		timeout: slackCallTimeout,
 		delete: func(_ context.Context, waits, card string) error {
 			if inFlight.Add(1) > 1 {
 				overlap.Store(true)
@@ -800,7 +801,8 @@ func TestReopenWaitsForInFlightDelete(t *testing.T) {
 	var mu sync.Mutex
 	var calls []deleteCall
 	mirrors.Store(h.cc.DB(), &slackMirror{
-		append: h.cc.AppendEvent,
+		append:  h.cc.AppendEvent,
+		timeout: slackCallTimeout,
 		delete: func(_ context.Context, waits, card string) error {
 			mu.Lock()
 			calls = append(calls, deleteCall{waits, card})
@@ -881,7 +883,8 @@ func TestReopenBeforeFinalCheckMakesZeroDeletes(t *testing.T) {
 	var mu sync.Mutex
 	var calls []deleteCall
 	mirrors.Store(h.cc.DB(), &slackMirror{
-		append: h.cc.AppendEvent,
+		append:  h.cc.AppendEvent,
+		timeout: slackCallTimeout,
 		delete: func(_ context.Context, waits, card string) error {
 			mu.Lock()
 			calls = append(calls, deleteCall{waits, card})
@@ -966,7 +969,8 @@ func TestClosedBoardTouchedTwiceDeletesAndRecordsOnce(t *testing.T) {
 	var mu sync.Mutex
 	var calls []deleteCall
 	mirrors.Store(h.cc.DB(), &slackMirror{
-		append: h.cc.AppendEvent,
+		append:  h.cc.AppendEvent,
+		timeout: slackCallTimeout,
 		delete: func(_ context.Context, waits, card string) error {
 			mu.Lock()
 			calls = append(calls, deleteCall{waits, card})
@@ -1058,7 +1062,8 @@ func TestAnEventMidSettleRetriesAFailedDelete(t *testing.T) {
 		var calls []deleteCall
 		firstFails := 1
 		mirrors.Store(h.cc.DB(), &slackMirror{
-			append: h.cc.AppendEvent,
+			append:  h.cc.AppendEvent,
+			timeout: slackCallTimeout,
 			delete: func(_ context.Context, waits, card string) error {
 				mu.Lock()
 				calls = append(calls, deleteCall{waits, card})
@@ -1146,7 +1151,8 @@ func TestAnEventMidSettleRetriesAFailedDelete(t *testing.T) {
 		var mu sync.Mutex
 		var calls []deleteCall
 		mirrors.Store(h.cc.DB(), &slackMirror{
-			append: h.cc.AppendEvent,
+			append:  h.cc.AppendEvent,
+			timeout: slackCallTimeout,
 			delete: func(_ context.Context, waits, card string) error {
 				mu.Lock()
 				calls = append(calls, deleteCall{waits, card})
@@ -1281,5 +1287,110 @@ func TestTrackWithdrawalsDedupesWaitsWithoutSlack(t *testing.T) {
 	wantNext := owedCard{seq: 4, card: "pg"}
 	if len(owed) != 1 || owed[wantNext] != (withdrawal{waits: "pg:g1", reason: answeredWithdrawReason, answered: true}) {
 		t.Fatalf("after reclose: owed = %+v, want single entry at %+v", owed, wantNext)
+	}
+}
+
+func TestAHungDeleteTimesOutAndRetriesOnTheBoardsNextEvent(t *testing.T) {
+	h := newHarness(t)
+	sub, settleSeq := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+
+	var hang atomic.Bool
+	hang.Store(true)
+	var timedOut atomic.Bool
+	entered := make(chan struct{}, 2)
+	errCh := make(chan error, 1)
+	var mu sync.Mutex
+	var calls []deleteCall
+	mirrors.Store(h.cc.DB(), &slackMirror{
+		append:  h.cc.AppendEvent,
+		timeout: 50 * time.Millisecond,
+		delete: func(ctx context.Context, waits, card string) error {
+			mu.Lock()
+			calls = append(calls, deleteCall{waits, card})
+			mu.Unlock()
+			if hang.Load() {
+				entered <- struct{}{}
+				<-ctx.Done()
+				timedOut.Store(true)
+				errCh <- ctx.Err()
+				return ctx.Err()
+			}
+			return nil
+		},
+	})
+	t.Cleanup(func() { mirrors.Delete(h.cc.DB()) })
+
+	if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("delete never started")
+	}
+
+	type writeResult struct {
+		reply         ccd.Reply
+		afterDeadline bool
+	}
+	wrote := make(chan writeResult, 1)
+	go func() {
+		r := handleUpsertBlock(slackWindow(h, body{
+			Block: json.RawMessage(`{"id":"note","type":"markdown","md":"context"}`),
+			Round: "current",
+		}), doc.NoPacks)
+		wrote <- writeResult{reply: r, afterDeadline: timedOut.Load()}
+	}()
+
+	select {
+	case res := <-wrote:
+		if !res.reply.OK {
+			t.Fatalf("board write failed: %s", res.reply.Error)
+		}
+		if !res.afterDeadline {
+			t.Fatal("board write completed before delete timed out")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("board write never completed after delete timed out")
+	}
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("delete ctx err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("delete never timed out")
+	}
+	settled(t, h, sub)
+
+	if got := deletedReplies(t, h, sub); len(got) != 0 {
+		t.Fatalf("deleted replies after timeout = %q, want none", got)
+	}
+	board := boardFor(h.cc.DB(), sub)
+	board.mu.Lock()
+	_, stillOwed := board.owed[owedCard{settleSeq, "step-3:merge"}]
+	board.mu.Unlock()
+	if !stillOwed {
+		t.Fatal("timed-out card did not stay owed")
+	}
+
+	hang.Store(false)
+	if r := handleRound(slackWindow(h, body{Title: "next"})); !r.OK {
+		t.Fatalf("next event failed: %s", r.Error)
+	}
+	settled(t, h, sub)
+
+	mu.Lock()
+	gotCalls := append([]deleteCall(nil), calls...)
+	mu.Unlock()
+	want := []deleteCall{
+		{"step-3:merge", slackPermalink},
+		{"step-3:merge", slackPermalink},
+	}
+	if !slices.Equal(gotCalls, want) {
+		t.Fatalf("deletes = %+v, want %+v", gotCalls, want)
+	}
+	if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
+		t.Fatalf("deleted replies = %q, want one answered deletion", got)
 	}
 }

@@ -83,7 +83,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 			if err := ast.Prepare(); err != nil {
 				return err
 			}
-			mirrors.Store(s.DB(), &slackMirror{append: s.Append, delete: ccSlackCardDelete, lookup: slackcards.PostGroupCard})
+			mirrors.Store(s.DB(), &slackMirror{append: s.Append, delete: ccSlackCardDelete, lookup: slackcards.PostGroupCard, timeout: slackCallTimeout})
 			s.Background(func(ctx context.Context) {
 				if err := warmBoards(ctx, s.DB()); err != nil {
 					slog.Warn("warm board cache", "err", err)

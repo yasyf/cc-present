@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	ccd "github.com/yasyf/cc-interact/daemon"
 	ccevent "github.com/yasyf/cc-interact/event"
@@ -22,6 +23,7 @@ import (
 const (
 	defaultWithdrawReason  = "removed from the board"
 	answeredWithdrawReason = "answered"
+	slackCallTimeout       = 30 * time.Second
 )
 
 var mirrors sync.Map
@@ -34,10 +36,11 @@ func ccSlackCardDelete(ctx context.Context, waits, card string) error {
 }
 
 type slackMirror struct {
-	mu     sync.Mutex
-	append ccd.AppendFunc
-	delete slackDeleter
-	lookup groupPoster
+	mu      sync.Mutex
+	append  ccd.AppendFunc
+	delete  slackDeleter
+	lookup  groupPoster
+	timeout time.Duration
 }
 
 type owedCard struct {
@@ -323,7 +326,9 @@ func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, b
 			slog.Warn("slack group lookup failed; retrying on the board's next event", "subject", subID, "card", key.card, "waits", w.waits, "err", err)
 			return
 		}
-		permalink, err := m.lookup(ctx, session, thread, card)
+		lookupCtx, cancel := context.WithTimeout(ctx, m.timeout)
+		permalink, err := m.lookup(lookupCtx, session, thread, card)
+		cancel()
 		if err != nil {
 			slog.Warn("slack group lookup failed; retrying on the board's next event", "subject", subID, "card", key.card, "waits", w.waits, "err", err)
 			return
@@ -335,7 +340,10 @@ func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, b
 		}
 	}
 	if w.slack != "" && !board.withdrawn[w.slack] {
-		if err := m.delete(ctx, cmp.Or(w.waits, key.card), w.slack); err != nil {
+		deleteCtx, cancel := context.WithTimeout(ctx, m.timeout)
+		err := m.delete(deleteCtx, cmp.Or(w.waits, key.card), w.slack)
+		cancel()
+		if err != nil {
 			slog.Warn("slack card still posted; retrying on the board's next event", "subject", subID, "card", key.card, "slack", w.slack, "err", err)
 			return
 		}
