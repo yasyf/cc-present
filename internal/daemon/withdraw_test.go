@@ -1031,6 +1031,7 @@ func TestAHungWithdrawalTimesOutAndRetriesOnTheBoardsNextEvent(t *testing.T) {
 	want := []withdrawCall{
 		{"step-3:merge", slackPermalink, "stale", slackPermalink},
 		{"step-3:merge", slackPermalink, "stale", slackPermalink},
+		{"step-3:merge", slackPermalink, "stale", slackPermalink},
 	}
 	if !slices.Equal(gotCalls, want) {
 		t.Fatalf("withdrawals = %+v, want %+v", gotCalls, want)
@@ -1234,6 +1235,7 @@ func TestResolvingAnAnsweredCardNeverWithdraws(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		submitRevision(t, h, sub, 1)
 		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard), Reopen: []string{"step-3:merge"}, Reason: "cleanup"}), doc.NoPacks); !r.OK {
 			t.Fatal(r.Error)
 		}
