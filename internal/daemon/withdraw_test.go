@@ -8,9 +8,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	ccevent "github.com/yasyf/cc-interact/event"
 	ccstore "github.com/yasyf/cc-interact/store"
 
 	"github.com/yasyf/cc-present/internal/doc"
@@ -81,26 +83,47 @@ func settled(t *testing.T, h *harness, subjectID string) {
 	settledStore(t, h.cc, subjectID)
 }
 
-func deletedRepliesFrom(t *testing.T, cc *ccstore.Store, subjectID string) []string {
+type replyRecord struct {
+	seq      int64
+	blockID  string
+	md       string
+	slack    string
+	waits    string
+	withdrew int64
+}
+
+func replyRecordsFrom(t *testing.T, cc *ccstore.Store, subjectID string) []replyRecord {
 	t.Helper()
 	all, err := cc.EventsSince(context.Background(), subjectID, 0, "")
 	if err != nil {
 		t.Fatalf("EventsSince: %v", err)
 	}
-	var mds []string
+	var out []replyRecord
 	for _, ev := range all {
 		if ev.Type != EventReplyCreated {
 			continue
 		}
 		var p struct {
+			BlockID  string `json:"blockId"`
 			Md       string `json:"md"`
+			Slack    string `json:"slack"`
+			Waits    string `json:"waits"`
 			Withdrew int64  `json:"withdrew"`
 		}
 		if err := json.Unmarshal(ev.Payload, &p); err != nil {
 			t.Fatal(err)
 		}
-		if p.Withdrew != 0 {
-			mds = append(mds, p.Md)
+		out = append(out, replyRecord{ev.Seq, p.BlockID, p.Md, p.Slack, p.Waits, p.Withdrew})
+	}
+	return out
+}
+
+func deletedRepliesFrom(t *testing.T, cc *ccstore.Store, subjectID string) []string {
+	t.Helper()
+	var mds []string
+	for _, r := range replyRecordsFrom(t, cc, subjectID) {
+		if r.withdrew != 0 {
+			mds = append(mds, r.md)
 		}
 	}
 	return mds
@@ -363,5 +386,295 @@ func TestAFailedDeleteOnAnAnsweredCardRetriesOnTheBoardsNextEvent(t *testing.T) 
 	}
 	if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
 		t.Fatalf("deleted replies = %q, want one after the retry", got)
+	}
+}
+
+func seedOldShapeResolve(t *testing.T, h *harness, session, cardJSON string) (string, int64) {
+	t.Helper()
+	hc := slackWindow(h, body{Block: json.RawMessage(cardJSON)})
+	hc.Env.Session, hc.Window.Session = session, session
+	r := handleSlackCard(hc, doc.NoPacks, nilDisplay)
+	if !r.OK {
+		t.Fatal(r.Error)
+	}
+	if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+		SubjectID: r.SubjectID, Origin: ccevent.OriginHuman, Type: EventChoiceSelected,
+		Payload: mustJSON(map[string]any{"blockId": "step-3:merge-answer", "optionIds": []string{"answer-2"}}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resolved := strings.Replace(cardJSON, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+	seq, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+		SubjectID: r.SubjectID, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+		Payload: blockUpsertedPayload(json.RawMessage(resolved), "", Writer{Lane: slackAnswerLane, keepOwner: true}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgetBoardsExcept(h.cc.DB(), nil)
+	return r.SubjectID, seq
+}
+
+func TestAnOldResolvedCardIsDeletedOnceOnReplayAndNotAgain(t *testing.T) {
+	h := newHarness(t)
+	sub, settleSeq := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+	f := &fakeDeleter{}
+	mirrorTo(t, h, f)
+	if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+		t.Fatal(err)
+	}
+	settled(t, h, sub)
+	want := deleteCall{"step-3:merge", slackPermalink}
+	if got := f.made(); !slices.Equal(got, []deleteCall{want}) {
+		t.Fatalf("deletes = %+v, want only %+v", got, want)
+	}
+	var withdrew []replyRecord
+	for _, r := range replyRecordsFrom(t, h.cc, sub) {
+		if r.withdrew != 0 {
+			withdrew = append(withdrew, r)
+		}
+	}
+	if len(withdrew) != 1 || withdrew[0].blockID != "step-3:merge" || withdrew[0].md != "Deleted from Slack: answered" || withdrew[0].withdrew != settleSeq || withdrew[0].slack != slackPermalink {
+		t.Fatalf("withdrew replies = %+v, want one answered deletion carrying %q for seq %d", withdrew, slackPermalink, settleSeq)
+	}
+	if upserts := h.eventsOfType(t, sub, EventBlockUpserted); len(upserts) != 1 {
+		t.Fatalf("upserts = %d, want no re-stamping upsert for old cards", len(upserts))
+	}
+
+	forgetBoardsExcept(h.cc.DB(), nil)
+	if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+		t.Fatal(err)
+	}
+	settled(t, h, sub)
+	if got := f.made(); len(got) != 1 {
+		t.Fatalf("deletes after second replay = %+v, want still 1", got)
+	}
+}
+
+func TestAnOldResolvedCardReopenedOnTheSameURLIsNotDeleted(t *testing.T) {
+	t.Run("old shape", func(t *testing.T) {
+		h := newHarness(t)
+		sub, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: blockUpsertedPayload(json.RawMessage(syncedCardJSON), "", Writer{}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("deletes = %+v, want none when the card reopened on the same URL", got)
+		}
+		if got := deletedReplies(t, h, sub); len(got) != 0 {
+			t.Fatalf("deleted replies = %q, want none", got)
+		}
+	})
+
+	t.Run("new shape", func(t *testing.T) {
+		h := newHarness(t)
+		sub := postSynced(t, h, syncedCardJSON)
+		resolved := strings.Replace(strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, "", 1), `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: cardSettledPayload(json.RawMessage(resolved), slackPermalink, answeredWithdrawReason, Writer{Lane: slackAnswerLane, keepOwner: true}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: blockUpsertedPayload(json.RawMessage(syncedCardJSON), "", Writer{}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("deletes = %+v, want none when the card reopened on the same URL", got)
+		}
+	})
+}
+
+func TestAfterAnOldCardsDeleteUpdateBlockDropsSlackAndRemoveBlockDoesNotDeleteAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		block string
+	}{
+		{"update-block drops withdrawn slack", strings.Replace(strings.Replace(syncedCardJSON, `"type":"card",`, `"type":"card","status":"resolved",`, 1), "Merge #41 now?", "Merge #41 today?", 1)},
+		{"update-block omitting slack does not restore withdrawn slack", strings.Replace(strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, `"status":"resolved",`, 1), "Merge #41 now?", "Merge #41 today?", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			sub, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+			f := &fakeDeleter{}
+			mirrorTo(t, h, f)
+			if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+				t.Fatal(err)
+			}
+			settled(t, h, sub)
+			if len(f.made()) != 1 {
+				t.Fatalf("initial deletes = %+v, want 1", f.made())
+			}
+			u := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(tc.block)}), doc.NoPacks)
+			if !u.OK {
+				t.Fatal(u.Error)
+			}
+			var res result
+			if err := json.Unmarshal(u.Body, &res); err != nil {
+				t.Fatal(err)
+			}
+			blk, err := doc.DecodeBlock(res.Reworded)
+			if err != nil {
+				t.Fatalf("decode reworded %s: %v", res.Reworded, err)
+			}
+			rewordedCard, ok := blk.(*doc.Card)
+			if !ok || rewordedCard.Title != "Merge #41 today?" || rewordedCard.Status != slackcards.Resolved || rewordedCard.Slack != nil {
+				t.Fatalf("reworded card = %+v, want updated title, resolved, and no Slack ref", rewordedCard)
+			}
+			card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge")
+			if card.Title != "Merge #41 today?" || card.Slack != nil {
+				t.Fatalf("board card = %+v, want updated title and no Slack ref", card)
+			}
+			r := handleReply(slackWindow(h, body{BlockID: "step-3:merge", Md: "Noted."}))
+			var replyRes result
+			if err := json.Unmarshal(r.Body, &replyRes); err != nil || !r.OK || replyRes.Waits != "" {
+				t.Fatalf("reply = %+v (%s), want no Slack card waits id", replyRes, r.Error)
+			}
+			if len(f.made()) != 1 {
+				t.Fatalf("deletes = %+v, want still 1", f.made())
+			}
+		})
+	}
+
+	t.Run("remove-block makes no second delete", func(t *testing.T) {
+		h := newHarness(t)
+		sub, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if len(f.made()) != 1 {
+			t.Fatalf("initial deletes = %+v, want 1", f.made())
+		}
+		if r := handleRemoveBlock(slackWindow(h, body{ID: "step-3:merge", Reason: "done"})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if len(f.made()) != 1 {
+			t.Fatalf("deletes after remove-block = %+v, want still 1", f.made())
+		}
+		if got := deletedReplies(t, h, sub); len(got) != 1 {
+			t.Fatalf("deleted replies = %q, want still 1", got)
+		}
+	})
+
+	t.Run("push dropping old card makes no second delete", func(t *testing.T) {
+		h := newHarness(t)
+		sub, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if len(f.made()) != 1 {
+			t.Fatalf("initial deletes = %+v, want 1", f.made())
+		}
+		dropped := `{"version":1,"title":"Board","blocks":[{"id":"note","type":"markdown","md":"context"}]}`
+		if r := handlePush(slackWindow(h, body{Doc: json.RawMessage(dropped), Round: "current"}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if len(f.made()) != 1 {
+			t.Fatalf("deletes after push drop = %+v, want still 1", f.made())
+		}
+	})
+}
+
+func TestTwoBoardsSettlingAtOnceSerializeDeletes(t *testing.T) {
+	h := newHarness(t)
+	const secondPermalink = "https://example.slack.com/archives/D1/p1800000002000200"
+	secondCard := strings.Replace(syncedCardJSON, slackPermalink, secondPermalink, 1)
+	sub1, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+	sub2, _ := seedOldShapeResolve(t, h, "s2", secondCard)
+
+	var inFlight atomic.Int32
+	var overlap atomic.Bool
+	entered := make(chan string, 4)
+	release := make(chan struct{})
+	done := make(chan struct{})
+
+	var mu sync.Mutex
+	var calls []deleteCall
+	mirrors.Store(h.cc.DB(), &slackMirror{
+		append: h.cc.AppendEvent,
+		delete: func(_ context.Context, waits, card string) error {
+			if inFlight.Add(1) > 1 {
+				overlap.Store(true)
+			}
+			mu.Lock()
+			calls = append(calls, deleteCall{waits, card})
+			mu.Unlock()
+			entered <- card
+			select {
+			case <-release:
+			case <-done:
+			}
+			inFlight.Add(-1)
+			return nil
+		},
+	})
+	t.Cleanup(func() { mirrors.Delete(h.cc.DB()) })
+	t.Cleanup(func() { close(done) })
+
+	if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first board delete never started")
+	}
+	select {
+	case second := <-entered:
+		t.Fatalf("second delete %q overlapped with the first", second)
+	case <-time.After(50 * time.Millisecond):
+	}
+	release <- struct{}{}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second board delete never started")
+	}
+	release <- struct{}{}
+
+	settled(t, h, sub1)
+	settled(t, h, sub2)
+	if overlap.Load() {
+		t.Fatal("two boards overlapped in the deleter")
+	}
+	mu.Lock()
+	got := len(calls)
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("deletes = %d, want 2", got)
+	}
+	if got := deletedReplies(t, h, sub1); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
+		t.Fatalf("board 1 deleted replies = %q, want one answered deletion", got)
+	}
+	if got := deletedReplies(t, h, sub2); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
+		t.Fatalf("board 2 deleted replies = %q, want one answered deletion", got)
 	}
 }
