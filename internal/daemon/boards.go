@@ -37,7 +37,9 @@ type reducedBoard struct {
 	st        state.State
 	retired   map[string]bool
 	owed      map[owedCard]withdrawal
+	withdrawn map[string]bool
 	settling  bool
+	retry     bool
 	snapshot  encoded
 	rounds    encoded
 	touching  touching
@@ -76,11 +78,15 @@ func (b *reducedBoard) lock(ctx context.Context, db *sql.DB, id string) error {
 
 func (b *reducedBoard) settleOwed(ctx context.Context, db *sql.DB, id string) {
 	m, ok := mirrors.Load(db)
-	if !ok || b.settling || len(b.owed) == 0 {
+	if !ok || len(b.owed) == 0 {
+		return
+	}
+	if b.settling {
+		b.retry = true
 		return
 	}
 	b.settling = true
-	go m.(*slackMirror).settle(context.WithoutCancel(ctx), db, id, maps.Clone(b.owed))
+	go m.(*slackMirror).settle(context.WithoutCancel(ctx), db, id, b, maps.Clone(b.owed))
 }
 
 func forgetBoardsExcept(db *sql.DB, open []string) {
@@ -93,24 +99,33 @@ func forgetBoardsExcept(db *sql.DB, open []string) {
 }
 
 func (b *reducedBoard) catchUp(ctx context.Context, db *sql.DB, subID string) error {
-	events, err := loadEventsAfter(ctx, db, subID, b.seq)
+	events, err := b.applyNew(ctx, db, subID)
 	if err != nil {
-		return err
-	}
-	if b.seq == 0 {
-		b.st, b.retired, b.owed, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, 0, 0
-	}
-	if err := b.st.ApplyRetiring(events, b.retired); err != nil {
-		b.seq = 0
-		return err
-	}
-	if err := trackWithdrawals(events, b.owed); err != nil {
-		b.seq = 0
 		return err
 	}
 	if len(events) > 0 {
 		b.settleOwed(ctx, db, subID)
 	}
+	return nil
+}
+
+func (b *reducedBoard) applyNew(ctx context.Context, db *sql.DB, subID string) ([]state.Event, error) {
+	events, err := loadEventsAfter(ctx, db, subID, b.seq)
+	if err != nil {
+		return nil, err
+	}
+	if b.seq == 0 {
+		b.st, b.retired, b.owed, b.withdrawn, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, map[string]bool{}, 0, 0
+	}
+	if err := b.st.ApplyRetiring(events, b.retired); err != nil {
+		b.seq = 0
+		return nil, err
+	}
+	if err := trackWithdrawals(events, b.owed, b.withdrawn); err != nil {
+		b.seq = 0
+		return nil, err
+	}
+	reconcileOwed(&b.st, b.owed, b.withdrawn)
 	for _, ev := range events {
 		if ev.Type == EventDocReplaced {
 			b.revision++
@@ -118,7 +133,7 @@ func (b *reducedBoard) catchUp(ctx context.Context, db *sql.DB, subID string) er
 		b.events++
 		b.seq = ev.Seq
 	}
-	return nil
+	return events, nil
 }
 
 func (b *reducedBoard) encode(slot *encoded, v func() (any, error)) (encoded, error) {

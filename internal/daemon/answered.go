@@ -16,15 +16,16 @@ import (
 )
 
 type answerGate struct {
-	ctx      context.Context
-	db       *sql.DB
-	subID    string
-	st       *state.State
-	retired  map[string]bool
-	reopen   []string
-	prior    decidedGate
-	touches  touches
-	touching touching
+	ctx       context.Context
+	db        *sql.DB
+	subID     string
+	st        *state.State
+	retired   map[string]bool
+	withdrawn map[string]bool
+	reopen    []string
+	prior     decidedGate
+	touches   touches
+	touching  touching
 }
 
 func newAnswerGate(ctx context.Context, db *sql.DB, subID string, st *state.State, retired map[string]bool, reopen []string) answerGate {
@@ -91,7 +92,7 @@ func (g answerGate) holding(b doc.Block) (string, bool) {
 
 func (g answerGate) redraws(shown, b doc.Block) bool {
 	_, held := g.holding(b)
-	return held && wordsOnly(shown, b)
+	return held && wordsOnly(withoutWithdrawn(shown, g.withdrawn), b)
 }
 
 func wordsOnly(shown, b doc.Block) bool {
@@ -129,8 +130,8 @@ func redrawRemoved(hc ccd.HandlerCtx, subID string, board *reducedBoard, gate an
 	if _, held := gate.holding(blk); !removed || top != blk.BlockID() || b.After != "" || !held {
 		return ccd.Reply{}, false
 	}
-	doc.KeepSlack(&doc.Doc{Blocks: []doc.Block{shown}}, []doc.Block{blk})
-	if !wordsOnly(shown, blk) {
+	keepLiveSlack(&doc.Doc{Blocks: []doc.Block{shown}}, []doc.Block{blk}, board.withdrawn)
+	if !wordsOnly(withoutWithdrawn(shown, board.withdrawn), blk) {
 		return ccd.Reply{}, false
 	}
 	if err := b.admit(st, board.seq, blk.BlockID()); err != nil {
@@ -211,7 +212,7 @@ func (g answerGate) admitDoc(d *doc.Doc, raw json.RawMessage) (json.RawMessage, 
 			return nil, nil, err
 		}
 	}
-	retained := retainedTopIDs(g.st, d)
+	retained := retainedTopIDs(g.st, d, g.withdrawn)
 	for _, b := range d.Blocks {
 		if slices.Contains(retained, b.BlockID()) {
 			continue

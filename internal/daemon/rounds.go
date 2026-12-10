@@ -142,14 +142,14 @@ func roundStartedPayload(title string) json.RawMessage {
 // decoded subtree is byte-identical to a same-id top-level block in the current
 // document — the blocks a push leaves in their existing round. A card whose child
 // changed re-enters, since the comparison marshals the whole subtree.
-func retainedTopIDs(st *state.State, d *doc.Doc) []string {
+func retainedTopIDs(st *state.State, d *doc.Doc, withdrawn map[string]bool) []string {
 	prior := make(map[string]string, len(st.Doc.Blocks))
 	for _, b := range st.Doc.Blocks {
-		prior[b.BlockID()] = string(mustJSON(b))
+		prior[b.BlockID()] = string(mustJSON(withoutWithdrawn(b, withdrawn)))
 	}
 	var ids []string
 	for _, b := range d.Blocks {
-		if enc, ok := prior[b.BlockID()]; ok && enc == string(mustJSON(b)) {
+		if enc, ok := prior[b.BlockID()]; ok && enc == string(mustJSON(withoutWithdrawn(b, withdrawn))) {
 			ids = append(ids, b.BlockID())
 		}
 	}
