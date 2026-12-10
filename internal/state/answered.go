@@ -11,8 +11,9 @@ import (
 func (s *State) AnsweredBy(b doc.Block) (string, bool) {
 	for _, id := range subtreeIDs(b) {
 		_, decided := s.Interactions.Decisions[id]
-		_, chosen := s.Interactions.Choices[id]
-		_, entered := s.Interactions.Inputs[id]
+		sel := s.Interactions.Choices[id]
+		chosen := len(sel.OptionIDs) > 0 || sel.Other != ""
+		entered := s.Interactions.Inputs[id].Text != ""
 		if decided || chosen || entered {
 			return id, true
 		}

@@ -260,6 +260,13 @@ func (cl *Client) SlackAnswer(ctx context.Context, session, scope string, pid in
 	return err
 }
 
+// SlackUndone clears a synced card's recorded answer and reopens it after an
+// Undo in Slack.
+func (cl *Client) SlackUndone(ctx context.Context, session, scope string, pid int, answerJSON json.RawMessage) error {
+	_, _, err := cl.do(ctx, OpSlackUndone, session, scope, pid, body{Answer: answerJSON})
+	return err
+}
+
 // ImportVerdicts carries verdicts given on an earlier board onto the window's
 // pr-groups rows, leaving any row that already has a verdict untouched unless
 // replace overwrites it.
