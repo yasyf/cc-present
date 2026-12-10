@@ -594,7 +594,7 @@ func TestSlackSyncUndoneReopensChoiceDecisionAndInputCards(t *testing.T) {
 		c.SetOut(io.Discard)
 		c.SetErr(io.Discard)
 		c.SetArgs([]string{verb, "--session", "s1", "--cwd", dir})
-		return c.ExecuteContext(ctx)
+		return c.Execute()
 	}
 
 	if err := runSync("bogus", "{}"); err == nil || !strings.Contains(err.Error(), "undone") {
