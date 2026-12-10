@@ -1049,21 +1049,28 @@ has none open, and sends it the same way. cc-slack runs the hidden
 hold yet, `cc-present slack-sync answered` when the card is answered in
 Slack, and `cc-present slack-sync undone` when an answer is undone in Slack.
 
-The first answer wins. cc-slack judges the race, so the asking session gets
-exactly one `slack.action` capture whichever surface answered:
+The first answer wins. cc-slack judges the race, and each human action reaches
+the session once — a Slack tap through `cc-slack`'s `slack.action`, a board
+answer through `cc-present`'s human interaction event:
 
-- **Answered on the board.** The `choice.selected` lands as a human event, and
-  the daemon runs `cc-slack card-answer` with the label, `--other` for a
-  written-in answer, and `--via` the board URL. If that answer won, the card
-  resolves. If Slack had already been answered, the board selection becomes
-  Slack's answer, the card resolves, and a reply says the pick did not count.
-  If cc-slack fails, the card stays open and a reply carries the error.
+- **Answered on the board.** For an open synced card, the daemon calls
+  `cc-slack card-answer` with the label, `--other` for a written-in answer, and
+  `--via` the board URL before appending. If the board answer won, the
+  selection lands as a human event (pushed once to the session) and the card
+  resolves (`agent` origin). If Slack had already been answered, the losing
+  board pick is not appended: Slack's winning answer lands as a human-origin
+  Slack-mirrored event (`"source": "slack"`), the card resolves (`agent`
+  origin), and an `agent`-origin reply says the pick did not count. If cc-slack
+  fails, the board selection lands as a human event, the card stays open, and
+  an `agent`-origin reply carries the error.
 - **Answered in Slack.** The `slack-answer` op records Slack's answer as the
-  question's selection, resolves the card, and replies with a link to the Slack
-  card and the time. A card already resolved keeps its answer.
-- **Undone in Slack.** The `slack-undone` op clears the question's selection,
-  upserts the card `open` with its Slack binding restored (or omitted when that
-  URL was already deleted from Slack), and appends a human-origin undo reply.
+  question's selection (`human` origin with `"source": "slack"`), resolves the
+  card (`agent` origin), and appends an `agent`-origin reply with a link to the
+  Slack card and the time. A card already resolved keeps its answer.
+- **Undone in Slack.** The `slack-undone` op clears the question's selection
+  (`human` origin with `"source": "slack"`), upserts the card `open` (`agent`
+  origin) with its Slack binding restored (or omitted when that URL was already
+  deleted from Slack), and appends an `agent`-origin undo reply.
 
 `cc-present reply` on a synced card, or on any block inside it, also posts the
 reply in the Slack card's own thread through `cc-slack dm-status --about`. Use
@@ -1072,10 +1079,17 @@ it to answer Explain more.
 A board answer names the Slack card by its permalink as well as its `waits`
 id, so another session's card with the same id is never answered.
 
-A `choice.selected` on a resolved synced card returns 409. The daemon writes
-the Slack answer with human origin, because the human gave it, so `watch` and
-`outcomes` carry an answer from either surface the same way: a button as its
-`optionIds` or `verdict`, and words written in as `other`, `note`, or `text`.
+The daemon writes Slack-mirrored answers and undos (`choice.selected`,
+`decision.created`, `input.submitted`) with `human` origin and
+`"source": "slack"`. Because the origin stays `human`, the reducer, `outcomes`,
+`block show`, and the write guard treat a Slack answer the same as a board
+answer — a button as its `optionIds` or `verdict`, and words written in as
+`other`, `note`, or `text` — while the SSE plane withholds those frames from
+named consumers (`channel`, `watch`, `mcp`, `steer`) so `cc-slack`'s own
+`slack.action` is the only event the session receives. A Slack row tap on a
+`triage` or `pr-groups` card (`slack-sync decided`) writes a normal
+`human`-origin `triage.decided` without `"source": "slack"`, because `cc-slack`
+does not deliver a separate `slack.action` for row taps.
 
 ## Session listing
 
@@ -1161,7 +1175,13 @@ the verdict, is the dedup key.
 ## Origin filtering
 
 Browser tabs stream `GET /events` unfiltered, so a tab sees its own echoed events and
-reconciles its optimistic state against them. The agent-side `watch` and channel use
-`exclude_origin=agent`, so the agent is notified of human events and the
-`system`-origin `present.closed` close — but never of its own `agent` writes. `watch`
-terminates when the `present.closed` frame arrives.
+reconciles its optimistic state against them. The agent-side consumers (`channel`,
+`watch`, `mcp`, `steer`) stream with `exclude_origin=agent`, so the agent is notified
+of human events and the `system`-origin `present.closed` close — but never of its own
+`agent` writes. `watch` terminates when the `present.closed` frame arrives.
+
+For named consumers (`consumer` non-empty), the daemon's `WithholdFrame` hook also
+withholds `human`-origin Slack-mirrored frames (`choice.selected`, `decision.created`,
+and `input.submitted` carrying `"source": "slack"`) and advances the consumer cursor
+past them. Anonymous browser streams omit `consumer`, so tabs still receive those
+frames live while the session receives only `cc-slack`'s `slack.action`.
