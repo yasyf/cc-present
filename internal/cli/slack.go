@@ -706,13 +706,13 @@ func slackThread(s string) (string, error) {
 func newSlackSyncCmd(d cmd.Deps) *cobra.Command {
 	var session, cwd string
 	c := &cobra.Command{
-		Use:    "slack-sync posted|answered|decided",
-		Short:  "Mirror a cc-slack ask card's post or answer, or a row tap on a group card, onto the session's board",
+		Use:    "slack-sync posted|answered|decided|undone",
+		Short:  "Mirror a cc-slack ask card's post, answer, or undo, or a row tap on a group card, onto the session's board",
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			if !slices.Contains([]string{"posted", "answered", "decided"}, args[0]) {
-				return fmt.Errorf("slack-sync takes posted, answered, or decided, not %q", args[0])
+			if !slices.Contains([]string{"posted", "answered", "decided", "undone"}, args[0]) {
+				return fmt.Errorf("slack-sync takes posted, answered, decided, or undone, not %q", args[0])
 			}
 			raw, err := io.ReadAll(c.InOrStdin())
 			if err != nil {
@@ -733,6 +733,8 @@ func newSlackSyncCmd(d cmd.Deps) *cobra.Command {
 				return cl.SlackAnswer(ctx, sess, mustCwd(cwd), pid, raw)
 			case "decided":
 				return cl.SlackDecided(ctx, sess, mustCwd(cwd), pid, raw)
+			case "undone":
+				return cl.SlackUndone(ctx, sess, mustCwd(cwd), pid, raw)
 			}
 			var p slackcards.Posted
 			if err := json.Unmarshal(raw, &p); err != nil {

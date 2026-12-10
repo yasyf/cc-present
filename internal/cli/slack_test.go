@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,7 +16,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yasyf/cc-interact/cmd"
+	ccd "github.com/yasyf/cc-interact/daemon"
+
 	"github.com/yasyf/cc-present/internal/assets"
+	ccdaemon "github.com/yasyf/cc-present/internal/daemon"
 	"github.com/yasyf/cc-present/internal/doc"
 	"github.com/yasyf/cc-present/internal/slackcards"
 	"github.com/yasyf/cc-present/internal/state"
@@ -567,5 +572,136 @@ func TestNewWordsOnAResolvedCardThatLeftSlackMakeNoSlackCall(t *testing.T) {
 	picked, nudges := writtenQuestions(writtenBoard(t, beforeRaw), writtenBoard(t, afterRaw), []doc.Block{card})
 	if len(picked) != 0 || len(nudges) != 0 {
 		t.Fatalf("writtenQuestions = %v %v, want no new Slack post for a resolved card", ids(picked), nudges)
+	}
+}
+
+func TestSlackSyncUndoneReopensChoiceDecisionAndInputCards(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	p, spec := startMCPTestDaemon(ctx, t, nil)
+	dir := t.TempDir()
+	deps := cmd.Deps{
+		Version:       "test",
+		Paths:         p,
+		EnsureCurrent: func(context.Context) error { return nil },
+		NewClient:     func(context.Context) (*ccd.Client, error) { return ccd.NewClient(spec) },
+		ClaudePID:     func() int { return 0 },
+	}
+	runSync := func(verb, payload string) error {
+		c := newSlackSyncCmd(deps)
+		c.SetIn(strings.NewReader(payload))
+		c.SetOut(io.Discard)
+		c.SetErr(io.Discard)
+		c.SetArgs([]string{verb, "--session", "s1", "--cwd", dir})
+		return c.ExecuteContext(ctx)
+	}
+
+	if err := runSync("bogus", "{}"); err == nil || !strings.Contains(err.Error(), "undone") {
+		t.Fatalf("unknown verb error = %v, want error naming undone", err)
+	}
+
+	raw, err := ccd.NewClient(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	cl := ccdaemon.NewClient(raw)
+
+	const (
+		choiceURL   = "https://example.slack.com/archives/D1/p1800000001000100"
+		decisionURL = "https://example.slack.com/archives/D1/p1800000002000200"
+		inputURL    = "https://example.slack.com/archives/D1/p1800000003000300"
+	)
+	cards := []struct {
+		id     string
+		url    string
+		block  string
+		answer string
+		undo   string
+	}{
+		{
+			id:     "c-choice",
+			url:    choiceURL,
+			block:  `{"id":"c-choice","type":"card","title":"Merge?","slack":{"url":"` + choiceURL + `"},"children":[{"id":"q-choice","type":"choice","options":[{"id":"a","label":"Merge","recommended":true},{"id":"b","label":"Hold"}]}]}`,
+			answer: `{"waits":"c-choice","label":"Hold","at":"2026-10-23T17:21:00Z","permalink":"` + choiceURL + `"}`,
+			undo:   `{"waits":"c-choice","label":"Hold","at":"2026-10-23T17:22:00Z","permalink":"` + choiceURL + `"}`,
+		},
+		{
+			id:     "c-decision",
+			url:    decisionURL,
+			block:  `{"id":"c-decision","type":"card","title":"Ship?","slack":{"url":"` + decisionURL + `"},"children":[{"id":"q-decision","type":"approval"}]}`,
+			answer: `{"waits":"c-decision","label":"Approve","at":"2026-10-23T17:21:00Z","permalink":"` + decisionURL + `"}`,
+			undo:   `{"waits":"c-decision","label":"Approve","at":"2026-10-23T17:22:00Z","permalink":"` + decisionURL + `"}`,
+		},
+		{
+			id:     "c-input",
+			url:    inputURL,
+			block:  `{"id":"c-input","type":"card","title":"Why?","slack":{"url":"` + inputURL + `"},"children":[{"id":"q-input","type":"input","label":"Reason"}]}`,
+			answer: `{"waits":"c-input","label":"Waiting on CI","other":true,"at":"2026-10-23T17:21:00Z","permalink":"` + inputURL + `"}`,
+			undo:   `{"waits":"c-input","label":"Waiting on CI","other":true,"at":"2026-10-23T17:22:00Z","permalink":"` + inputURL + `"}`,
+		},
+	}
+
+	for _, tc := range cards {
+		if _, err := cl.SlackCard(ctx, "s1", dir, 0, ccdaemon.Writer{}, false, json.RawMessage(tc.block)); err != nil {
+			t.Fatalf("SlackCard %s: %v", tc.id, err)
+		}
+		if err := runSync("answered", tc.answer); err != nil {
+			t.Fatalf("slack-sync answered %s: %v", tc.id, err)
+		}
+		if err := runSync("undone", tc.undo); err != nil {
+			t.Fatalf("slack-sync undone %s: %v", tc.id, err)
+		}
+	}
+
+	out, _, err := cl.Outcomes(ctx, "s1", dir, 0, ccdaemon.OutcomeFull)
+	if err != nil {
+		t.Fatalf("Outcomes: %v", err)
+	}
+	var st state.State
+	if err := json.Unmarshal(out, &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	for _, tc := range cards {
+		loc, ok := doc.Locate(st.Doc, tc.id)
+		if !ok {
+			t.Fatalf("card %q missing from board", tc.id)
+		}
+		card, ok := loc.Block.(*doc.Card)
+		if !ok {
+			t.Fatalf("block %q is %s, want card", tc.id, loc.Block.BlockType())
+		}
+		if card.Status != "open" {
+			t.Errorf("card %q status = %q, want open", tc.id, card.Status)
+		}
+		if card.Slack == nil || card.Slack.URL != tc.url {
+			t.Errorf("card %q slack = %+v, want %q", tc.id, card.Slack, tc.url)
+		}
+		if id, answered := st.AnsweredBy(card); answered {
+			t.Errorf("card %q AnsweredBy = (%q, true), want false", tc.id, id)
+		}
+	}
+}
+
+func TestOpenQuestionsAcceptsReopenedCardWithClearedAnswer(t *testing.T) {
+	b := writtenBoard(t,
+		`{"id":"reopened-choice","type":"card","title":"Merge?","status":"open","children":[{"id":"rc","type":"choice","options":[{"id":"a","label":"Merge","recommended":true},{"id":"b","label":"Hold"}]}]},`+
+			`{"id":"reopened-input","type":"card","title":"Why?","status":"open","children":[{"id":"ri","type":"input","label":"Reason"}]}`,
+	)
+	b.Interactions.Choices = map[string]state.Selection{"rc": {OptionIDs: []string{}}}
+	b.Interactions.Inputs = map[string]state.InputValue{"ri": {Text: ""}}
+	b.Rounds.Current = 1
+	b.Rounds.BlockRounds = map[string]int{"reopened-choice": 1, "reopened-input": 1}
+
+	picked, skipped, err := openQuestions(b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 0 {
+		t.Fatalf("skipped = %v, want none", skipped)
+	}
+	if got, want := ids(picked), []string{"reopened-choice", "reopened-input"}; !slices.Equal(got, want) {
+		t.Fatalf("openQuestions = %v, want %v", got, want)
 	}
 }

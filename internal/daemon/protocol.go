@@ -27,6 +27,7 @@ const (
 	OpSlackCardCheck ccd.Op = "slack-card-check"
 	OpSlackAnswer    ccd.Op = "slack-answer"
 	OpSlackDecided   ccd.Op = "slack-decided"
+	OpSlackUndone    ccd.Op = "slack-undone"
 	OpImportVerdicts ccd.Op = "import-verdicts"
 	OpMoveVerdicts   ccd.Op = "move-verdicts"
 	OpCarryVerdict   ccd.Op = "carry-verdict"
@@ -81,7 +82,7 @@ type body struct {
 	BlockIDs    []string        `json:"blockIds,omitempty"`   // revising
 	Note        string          `json:"note,omitempty"`       // revising
 	Round       string          `json:"round,omitempty"`      // push | upsert-block ("" | "current" | "new")
-	Answer      json.RawMessage `json:"answer,omitempty"`     // slack-answer | slack-decided
+	Answer      json.RawMessage `json:"answer,omitempty"`     // slack-answer | slack-decided | slack-undone
 	Verdicts    json.RawMessage `json:"verdicts,omitempty"`   // import-verdicts | move-verdicts | carry-verdict
 	Named       bool            `json:"named,omitempty"`
 	Reopen      []string        `json:"reopen,omitempty"`

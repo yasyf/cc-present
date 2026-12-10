@@ -978,3 +978,196 @@ func TestAPRGroupsSlackCardRedrawsDoneInPlaceWhenEveryPRInItsGroupIsDecided(t *t
 		}
 	})
 }
+
+func TestSlackUndoneReopensChoiceDecisionAndInputCards(t *testing.T) {
+	const (
+		choice   = `{"id":"q","type":"choice","options":[{"id":"a","label":"Merge","recommended":true},{"id":"b","label":"Hold"}]}`
+		approval = `{"id":"q","type":"approval"}`
+		input    = `{"id":"q","type":"input","label":"Why?"}`
+	)
+	tests := []struct {
+		name         string
+		control      string
+		answer       string
+		undo         string
+		label        string
+		checkCleared func(st state.State) bool
+		wantChoice   bool
+	}{
+		{
+			name:       "choice option",
+			control:    choice,
+			answer:     `{"waits":"c","label":"Merge","at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`,
+			undo:       `{"waits":"c","label":"Merge","at":"2026-10-23T17:22:00Z","permalink":"` + slackPermalink + `"}`,
+			label:      "Merge",
+			wantChoice: true,
+			checkCleared: func(st state.State) bool {
+				sel := st.Interactions.Choices["q"]
+				return len(sel.OptionIDs) == 0 && sel.Other == ""
+			},
+		},
+		{
+			name:       "choice write-in",
+			control:    choice,
+			answer:     `{"waits":"c","label":"After the freeze","other":true,"at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`,
+			undo:       `{"waits":"c","label":"After the freeze","other":true,"at":"2026-10-23T17:22:00Z","permalink":"` + slackPermalink + `"}`,
+			label:      "After the freeze",
+			wantChoice: true,
+			checkCleared: func(st state.State) bool {
+				sel := st.Interactions.Choices["q"]
+				return len(sel.OptionIDs) == 0 && sel.Other == ""
+			},
+		},
+		{
+			name:    "decision",
+			control: approval,
+			answer:  `{"waits":"c","label":"Approve","at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`,
+			undo:    `{"waits":"c","label":"Approve","at":"2026-10-23T17:22:00Z","permalink":"` + slackPermalink + `"}`,
+			label:   "Approve",
+			checkCleared: func(st state.State) bool {
+				_, ok := st.Interactions.Decisions["q"]
+				return !ok
+			},
+		},
+		{
+			name:    "input",
+			control: input,
+			answer:  `{"waits":"c","label":"Because of the freeze","other":true,"at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`,
+			undo:    `{"waits":"c","label":"Because of the freeze","other":true,"at":"2026-10-23T17:22:00Z","permalink":"` + slackPermalink + `"}`,
+			label:   "Because of the freeze",
+			checkCleared: func(st state.State) bool {
+				return st.Interactions.Inputs["q"].Text == ""
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			r := handleSlackCard(slackWindow(h, body{Block: json.RawMessage(syncedQuestion("c", tt.control))}), doc.NoPacks, nilDisplay)
+			if !r.OK {
+				t.Fatal(r.Error)
+			}
+			if a := handleSlackAnswer(slackWindow(h, body{Answer: json.RawMessage(tt.answer)})); !a.OK {
+				t.Fatal(a.Error)
+			}
+			before, err := loadEvents(context.Background(), h.cc.DB(), r.SubjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u := handleSlackUndone(slackWindow(h, body{Answer: json.RawMessage(tt.undo)})); !u.OK {
+				t.Fatal(u.Error)
+			}
+			st := reduceSubject(t, h, r.SubjectID)
+			card := cardOf(t, st, "c")
+			if card.Status != statusOpen {
+				t.Fatalf("card.Status = %q, want %q", card.Status, statusOpen)
+			}
+			if card.Slack == nil || card.Slack.URL != slackPermalink {
+				t.Fatalf("card.Slack = %+v, want %q", card.Slack, slackPermalink)
+			}
+			if id, answered := st.AnsweredBy(card); answered {
+				t.Fatalf("AnsweredBy = (%q, true), want false after undo", id)
+			}
+			if !tt.checkCleared(st) {
+				t.Fatalf("interactions = %+v, want cleared pick", st.Interactions)
+			}
+			replies := st.Interactions.Replies["c"]
+			if len(replies) < 2 || !strings.Contains(replies[len(replies)-1].Md, "Undone on [Slack]("+slackPermalink+") at ") || !strings.Contains(replies[len(replies)-1].Md, "**"+tt.label+"**") {
+				t.Fatalf("replies = %+v, want undo reply for %q", replies, tt.label)
+			}
+			after, err := loadEvents(context.Background(), h.cc.DB(), r.SubjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			added := after[len(before):]
+			if len(added) != 3 {
+				t.Fatalf("undo appended %d events, want 3", len(added))
+			}
+			for _, ev := range added {
+				if ev.Origin != ccevent.OriginHuman {
+					t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginHuman)
+				}
+			}
+			if tt.wantChoice && !strings.Contains(string(added[0].Payload), `"optionIds":[]`) {
+				t.Fatalf("cleared choice payload = %s, want empty array optionIds", added[0].Payload)
+			}
+			if a := handleSlackAnswer(slackWindow(h, body{Answer: json.RawMessage(tt.answer)})); !a.OK {
+				t.Fatalf("re-answer after undo failed: %s", a.Error)
+			}
+			reanswered := reduceSubject(t, h, r.SubjectID)
+			if c := cardOf(t, reanswered, "c"); c.Status != slackcards.Resolved {
+				t.Fatalf("card.Status after re-answer = %q, want %q", c.Status, slackcards.Resolved)
+			}
+		})
+	}
+
+	t.Run("restores Slack binding when card.Slack was cleared", func(t *testing.T) {
+		h := newHarness(t)
+		sub := postSynced(t, h, syncedCardJSON)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginHuman, Type: EventChoiceSelected,
+			Payload: mustJSON(map[string]any{"blockId": "step-3:merge-answer", "optionIds": []string{"answer-2"}}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		stripped := strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, `"status":"resolved",`, 1)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: blockUpsertedPayload(json.RawMessage(stripped), "", Writer{Lane: slackAnswerLane, keepOwner: true}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		undo := `{"waits":"step-3:merge","label":"Hold","at":"2026-10-23T17:22:00Z","permalink":"` + slackPermalink + `"}`
+		if u := handleSlackUndone(slackWindow(h, body{Answer: json.RawMessage(undo)})); !u.OK {
+			t.Fatal(u.Error)
+		}
+		st := reduceSubject(t, h, sub)
+		card := cardOf(t, st, "step-3:merge")
+		if card.Status != statusOpen || card.Slack == nil || card.Slack.URL != slackPermalink {
+			t.Fatalf("card = %+v, want open with Slack binding %q restored", card, slackPermalink)
+		}
+		if id, answered := st.AnsweredBy(card); answered {
+			t.Fatalf("AnsweredBy = (%q, true), want false", id)
+		}
+	})
+}
+
+func TestSlackUndoneReopensADeletedCardWithoutItsBinding(t *testing.T) {
+	h := newHarness(t)
+	sub := seedDeletedCard(t, h, "s1", syncedCardJSON)
+	before, err := loadEvents(context.Background(), h.cc.DB(), sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := `{"waits":"step-3:merge","label":"Hold","at":"2026-10-23T17:22:00Z","permalink":"` + slackPermalink + `"}`
+	if u := handleSlackUndone(slackWindow(h, body{Answer: json.RawMessage(undo)})); !u.OK {
+		t.Fatal(u.Error)
+	}
+	st := reduceSubject(t, h, sub)
+	card := cardOf(t, st, "step-3:merge")
+	if card.Status != statusOpen {
+		t.Fatalf("card.Status = %q, want %q", card.Status, statusOpen)
+	}
+	if card.Slack != nil {
+		t.Fatalf("card.Slack = %+v, want nil for a deleted Slack message", card.Slack)
+	}
+	if id, answered := st.AnsweredBy(card); answered {
+		t.Fatalf("AnsweredBy = (%q, true), want false after undo", id)
+	}
+	if sel := st.Interactions.Choices["step-3:merge-answer"]; len(sel.OptionIDs) != 0 || sel.Other != "" {
+		t.Fatalf("selection = %+v, want empty choice", sel)
+	}
+	replies := st.Interactions.Replies["step-3:merge"]
+	if len(replies) == 0 || !strings.Contains(replies[len(replies)-1].Md, "Undone on [Slack]("+slackPermalink+") at ") {
+		t.Fatalf("replies = %+v, want undo reply", replies)
+	}
+	after, err := loadEvents(context.Background(), h.cc.DB(), sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range after[len(before):] {
+		if ev.Origin != ccevent.OriginHuman {
+			t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginHuman)
+		}
+	}
+}

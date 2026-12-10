@@ -1046,8 +1046,8 @@ warning; a named one is an error. A closed board sends nothing. `cc-present ask 
 the window's board, starting one titled "Questions for you" when the window
 has none open, and sends it the same way. cc-slack runs the hidden
 `cc-present slack-sync posted` when it posts an ask card the board does not
-hold yet, and `cc-present slack-sync answered` when the card is answered in
-Slack.
+hold yet, `cc-present slack-sync answered` when the card is answered in
+Slack, and `cc-present slack-sync undone` when an answer is undone in Slack.
 
 The first answer wins. cc-slack judges the race, so the asking session gets
 exactly one `slack.action` capture whichever surface answered:
@@ -1061,6 +1061,9 @@ exactly one `slack.action` capture whichever surface answered:
 - **Answered in Slack.** The `slack-answer` op records Slack's answer as the
   question's selection, resolves the card, and replies with a link to the Slack
   card and the time. A card already resolved keeps its answer.
+- **Undone in Slack.** The `slack-undone` op clears the question's selection,
+  upserts the card `open` with its Slack binding restored (or omitted when that
+  URL was already deleted from Slack), and appends a human-origin undo reply.
 
 `cc-present reply` on a synced card, or on any block inside it, also posts the
 reply in the Slack card's own thread through `cc-slack dm-status --about`. Use

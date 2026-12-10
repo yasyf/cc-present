@@ -124,6 +124,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 	s.Register(OpSlackCardCheck, func(hc ccd.HandlerCtx) ccd.Reply { return handleSlackCardCheck(hc, loader.Settled(hc.Ctx)) })
 	s.Register(OpSlackAnswer, handleSlackAnswer)
 	s.Register(OpSlackDecided, handleSlackDecided)
+	s.Register(OpSlackUndone, handleSlackUndone)
 	s.Register(OpImportVerdicts, handleImportVerdicts)
 	s.Register(OpMoveVerdicts, handleMoveVerdicts)
 	s.Register(OpCarryVerdict, handleCarryVerdict)
