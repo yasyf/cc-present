@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	ccd "github.com/yasyf/cc-interact/daemon"
 	ccevent "github.com/yasyf/cc-interact/event"
 	ccstore "github.com/yasyf/cc-interact/store"
 
@@ -67,15 +68,19 @@ func waitFor(t *testing.T, what string, check func() bool) {
 	t.Fatal(what)
 }
 
-func settledStore(t *testing.T, cc *ccstore.Store, subjectID string) {
+func settledBoard(t *testing.T, board *reducedBoard) {
 	t.Helper()
-	board := boardFor(cc.DB(), subjectID)
 	waitFor(t, "the Slack mirror never finished", func() bool {
 		board.mu.Lock()
 		busy := board.settling
 		board.mu.Unlock()
 		return !busy
 	})
+}
+
+func settledStore(t *testing.T, cc *ccstore.Store, subjectID string) {
+	t.Helper()
+	settledBoard(t, boardFor(cc.DB(), subjectID))
 }
 
 func settled(t *testing.T, h *harness, subjectID string) {
@@ -736,5 +741,244 @@ func TestTwoBoardsSettlingAtOnceSerializeDeletes(t *testing.T) {
 	}
 	if got := deletedReplies(t, h, sub2); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
 		t.Fatalf("board 2 deleted replies = %q, want one answered deletion", got)
+	}
+}
+
+func TestReopenWaitsForInFlightDelete(t *testing.T) {
+	h := newHarness(t)
+	sub, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+	submitRevision(t, h, sub, 1)
+	forgetBoardsExcept(h.cc.DB(), nil)
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var mu sync.Mutex
+	var calls []deleteCall
+	mirrors.Store(h.cc.DB(), &slackMirror{
+		append: h.cc.AppendEvent,
+		delete: func(_ context.Context, waits, card string) error {
+			mu.Lock()
+			calls = append(calls, deleteCall{waits, card})
+			mu.Unlock()
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-done:
+			}
+			return nil
+		},
+	})
+	t.Cleanup(func() { mirrors.Delete(h.cc.DB()) })
+	t.Cleanup(func() { close(done) })
+
+	if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("delete never started")
+	}
+
+	reopened := make(chan ccd.Reply, 1)
+	go func() {
+		reopened <- handleUpsertBlock(slackWindow(h, body{
+			Block:  json.RawMessage(syncedCardJSON),
+			Reopen: []string{"step-3:merge"},
+		}), doc.NoPacks)
+	}()
+
+	select {
+	case r := <-reopened:
+		t.Fatalf("reopen completed while delete was in flight: %+v", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case r := <-reopened:
+		if !r.OK {
+			t.Fatalf("reopen failed: %s", r.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reopen never completed after delete finished")
+	}
+	settled(t, h, sub)
+
+	mu.Lock()
+	gotCalls := append([]deleteCall(nil), calls...)
+	mu.Unlock()
+	want := deleteCall{"step-3:merge", slackPermalink}
+	if !slices.Equal(gotCalls, []deleteCall{want}) {
+		t.Fatalf("deletes = %+v, want only %+v", gotCalls, want)
+	}
+	if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
+		t.Fatalf("deleted replies = %q, want one answered deletion", got)
+	}
+	card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge")
+	if card.Status == slackcards.Resolved || card.Slack != nil {
+		t.Fatalf("reopened card = %+v, want open with no withdrawn Slack ref", card)
+	}
+}
+
+func TestReopenBeforeFinalCheckMakesZeroDeletes(t *testing.T) {
+	h := newHarness(t)
+	const secondPermalink = "https://example.slack.com/archives/D1/p1800000002000200"
+	secondCard := strings.Replace(syncedCardJSON, slackPermalink, secondPermalink, 1)
+	sub1, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+	sub2, _ := seedOldShapeResolve(t, h, "s2", secondCard)
+	submitRevision(t, h, sub2, 1)
+	forgetBoardsExcept(h.cc.DB(), nil)
+
+	entered := make(chan string, 2)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var mu sync.Mutex
+	var calls []deleteCall
+	mirrors.Store(h.cc.DB(), &slackMirror{
+		append: h.cc.AppendEvent,
+		delete: func(_ context.Context, waits, card string) error {
+			mu.Lock()
+			calls = append(calls, deleteCall{waits, card})
+			mu.Unlock()
+			entered <- card
+			if card == slackPermalink {
+				select {
+				case <-release:
+				case <-done:
+				}
+			}
+			return nil
+		},
+	})
+	t.Cleanup(func() { mirrors.Delete(h.cc.DB()) })
+	t.Cleanup(func() { close(done) })
+
+	b1, err := caughtUp(context.Background(), h.cc.DB(), sub1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1.mu.Unlock()
+	select {
+	case got := <-entered:
+		if got != slackPermalink {
+			t.Fatalf("first delete = %q, want %q", got, slackPermalink)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first board delete never started")
+	}
+
+	b2, err := caughtUp(context.Background(), h.cc.DB(), sub2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b2.settling {
+		b2.mu.Unlock()
+		t.Fatal("second board did not schedule a settle")
+	}
+	b2.mu.Unlock()
+
+	hc := slackWindow(h, body{
+		Block:  json.RawMessage(secondCard),
+		Reopen: []string{"step-3:merge"},
+	})
+	hc.Env.Session, hc.Window.Session = "s2", "s2"
+	if r := handleUpsertBlock(hc, doc.NoPacks); !r.OK {
+		t.Fatalf("reopen on second board failed: %s", r.Error)
+	}
+
+	close(release)
+	settled(t, h, sub1)
+	settled(t, h, sub2)
+
+	mu.Lock()
+	gotCalls := append([]deleteCall(nil), calls...)
+	mu.Unlock()
+	want := deleteCall{"step-3:merge", slackPermalink}
+	if !slices.Equal(gotCalls, []deleteCall{want}) {
+		t.Fatalf("deletes = %+v, want only %+v", gotCalls, want)
+	}
+	if got := deletedReplies(t, h, sub2); len(got) != 0 {
+		t.Fatalf("second board deleted replies = %q, want none", got)
+	}
+	card := cardOf(t, reduceSubject(t, h, sub2), "step-3:merge")
+	if card.Status == slackcards.Resolved || card.Slack == nil || card.Slack.URL != secondPermalink {
+		t.Fatalf("reopened card = %+v, want open and still bound to %q", card, secondPermalink)
+	}
+}
+
+func TestClosedBoardTouchedTwiceDeletesAndRecordsOnce(t *testing.T) {
+	h := newHarness(t)
+	sub, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+	if r := handleClose(slackWindow(h, body{}), h.assets); !r.OK {
+		t.Fatal(r.Error)
+	}
+	forgetBoardsExcept(h.cc.DB(), nil)
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var mu sync.Mutex
+	var calls []deleteCall
+	mirrors.Store(h.cc.DB(), &slackMirror{
+		append: h.cc.AppendEvent,
+		delete: func(_ context.Context, waits, card string) error {
+			mu.Lock()
+			calls = append(calls, deleteCall{waits, card})
+			mu.Unlock()
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-done:
+			}
+			return nil
+		},
+	})
+	t.Cleanup(func() { mirrors.Delete(h.cc.DB()) })
+	t.Cleanup(func() { close(done) })
+
+	b1, err := caughtUp(context.Background(), h.cc.DB(), sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b1.settling {
+		b1.mu.Unlock()
+		t.Fatal("first touch did not start a settle")
+	}
+	b1.mu.Unlock()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first settle never entered delete")
+	}
+
+	b2, err := caughtUp(context.Background(), h.cc.DB(), sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b2 == b1 {
+		b2.mu.Unlock()
+		t.Fatal("closed board was not evicted between touches")
+	}
+	if !b2.settling {
+		b2.mu.Unlock()
+		t.Fatal("second touch did not start a settle")
+	}
+	b2.mu.Unlock()
+
+	close(release)
+	settledBoard(t, b1)
+	settledBoard(t, b2)
+
+	mu.Lock()
+	gotCalls := append([]deleteCall(nil), calls...)
+	mu.Unlock()
+	want := deleteCall{"step-3:merge", slackPermalink}
+	if !slices.Equal(gotCalls, []deleteCall{want}) {
+		t.Fatalf("deletes = %+v, want only %+v", gotCalls, want)
+	}
+	if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
+		t.Fatalf("deleted replies = %q, want one answered deletion", got)
 	}
 }

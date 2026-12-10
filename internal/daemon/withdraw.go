@@ -252,58 +252,53 @@ func stillOwed(st *state.State, key owedCard, w withdrawal, live map[string]bool
 	return card.Status == slackcards.Resolved && (card.Slack == nil || card.Slack.URL == w.slack)
 }
 
-func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, board *reducedBoard, key owedCard, w withdrawal) (bool, error) {
+func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, board *reducedBoard, key owedCard, w withdrawal) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	board.mu.Lock()
+	defer board.mu.Unlock()
 	if err := board.catchUp(ctx, db, subID); err != nil {
-		board.mu.Unlock()
-		return false, err
+		slog.Warn("slack card still posted; retrying on the board's next event", "subject", subID, "card", key.card, "slack", w.slack, "err", err)
+		return
 	}
 	if board.withdrawn[w.slack] || !stillOwed(&board.st, key, w, liveOpenSlack(board.st.Doc)) {
 		delete(board.owed, key)
-		board.mu.Unlock()
-		return false, nil
+		return
 	}
-	board.mu.Unlock()
 	if err := m.delete(ctx, cmp.Or(w.waits, key.card), w.slack); err != nil {
-		return false, err
+		slog.Warn("slack card still posted; retrying on the board's next event", "subject", subID, "card", key.card, "slack", w.slack, "err", err)
+		return
 	}
-	return true, nil
+	doneSeq, err := appendEvent(ctx, m.append, &ccevent.Event{
+		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
+		Payload: mustJSON(map[string]any{"id": randomHex(4), "blockId": key.card, "md": "Deleted from Slack: " + cmp.Or(w.reason, defaultWithdrawReason), "withdrew": key.seq, "slack": w.slack}),
+	})
+	if err != nil {
+		slog.Warn("slack card deleted but not recorded on the board", "subject", subID, "card", key.card, "err", err)
+		return
+	}
+	delete(board.owed, key)
+	if w.slack != "" {
+		board.withdrawn[w.slack] = true
+		dropOwedSlack(board.owed, w.slack)
+	}
+	events, err := board.applyNew(ctx, db, subID)
+	if err != nil {
+		slog.Warn("refresh board after recording slack deletion", "subject", subID, "card", key.card, "err", err)
+		return
+	}
+	if slices.ContainsFunc(events, func(ev state.Event) bool { return ev.Seq != doneSeq }) {
+		board.settleOwed(ctx, db, subID)
+	}
 }
 
 func (m *slackMirror) settle(ctx context.Context, db *sql.DB, subID string, board *reducedBoard, owed map[owedCard]withdrawal) {
 	byEvent := func(a, b owedCard) int { return cmp.Or(cmp.Compare(a.seq, b.seq), cmp.Compare(a.card, b.card)) }
-	var recorded []owedCard
 	for _, key := range slices.SortedFunc(maps.Keys(owed), byEvent) {
-		w := owed[key]
-		deleted, err := m.tryDelete(ctx, db, subID, board, key, w)
-		if err != nil {
-			slog.Warn("slack card still posted; retrying on the board's next event", "subject", subID, "card", key.card, "slack", w.slack, "err", err)
-			continue
-		}
-		if !deleted {
-			continue
-		}
-		if _, err := appendEvent(ctx, m.append, &ccevent.Event{
-			SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
-			Payload: mustJSON(map[string]any{"id": randomHex(4), "blockId": key.card, "md": "Deleted from Slack: " + cmp.Or(w.reason, defaultWithdrawReason), "withdrew": key.seq, "slack": w.slack}),
-		}); err != nil {
-			slog.Warn("slack card deleted but not recorded on the board", "subject", subID, "card", key.card, "err", err)
-			continue
-		}
-		recorded = append(recorded, key)
+		m.tryDelete(ctx, db, subID, board, key, owed[key])
 	}
 	board.mu.Lock()
 	defer board.mu.Unlock()
-	for _, key := range recorded {
-		url := owed[key].slack
-		delete(board.owed, key)
-		if url != "" {
-			board.withdrawn[url] = true
-			dropOwedSlack(board.owed, url)
-		}
-	}
 	board.settling = false
 	if slices.ContainsFunc(slices.Collect(maps.Keys(board.owed)), func(key owedCard) bool { _, tried := owed[key]; return !tried }) {
 		board.settleOwed(ctx, db, subID)

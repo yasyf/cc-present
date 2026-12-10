@@ -94,20 +94,31 @@ func forgetBoardsExcept(db *sql.DB, open []string) {
 }
 
 func (b *reducedBoard) catchUp(ctx context.Context, db *sql.DB, subID string) error {
-	events, err := loadEventsAfter(ctx, db, subID, b.seq)
+	events, err := b.applyNew(ctx, db, subID)
 	if err != nil {
 		return err
+	}
+	if len(events) > 0 {
+		b.settleOwed(ctx, db, subID)
+	}
+	return nil
+}
+
+func (b *reducedBoard) applyNew(ctx context.Context, db *sql.DB, subID string) ([]state.Event, error) {
+	events, err := loadEventsAfter(ctx, db, subID, b.seq)
+	if err != nil {
+		return nil, err
 	}
 	if b.seq == 0 {
 		b.st, b.retired, b.owed, b.withdrawn, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, map[string]bool{}, 0, 0
 	}
 	if err := b.st.ApplyRetiring(events, b.retired); err != nil {
 		b.seq = 0
-		return err
+		return nil, err
 	}
 	if err := trackWithdrawals(events, b.owed, b.withdrawn); err != nil {
 		b.seq = 0
-		return err
+		return nil, err
 	}
 	reconcileOwed(&b.st, b.owed, b.withdrawn)
 	for _, ev := range events {
@@ -117,10 +128,7 @@ func (b *reducedBoard) catchUp(ctx context.Context, db *sql.DB, subID string) er
 		b.events++
 		b.seq = ev.Seq
 	}
-	if len(events) > 0 {
-		b.settleOwed(ctx, db, subID)
-	}
-	return nil
+	return events, nil
 }
 
 func (b *reducedBoard) encode(slot *encoded, v func() (any, error)) (encoded, error) {
