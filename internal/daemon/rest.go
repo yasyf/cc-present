@@ -311,11 +311,11 @@ func (rs *restServer) recordInteraction(ctx context.Context, board *reducedBoard
 	label, other := boardLabel(q, &req.Interaction)
 	board.mu.Unlock()
 
-	slug, err := subjectSlug(ctx, rs.db(), id)
+	slug, session, err := subjectSlugAndSession(ctx, rs.db(), id)
 	if err != nil {
 		return 0, 0, http.StatusInternalServerError, err
 	}
-	seq, rev, err := rs.answerOnSlack(context.WithoutCancel(ctx), board, id, cardID, slackURL, label, other, via(slug), req.Interaction.Type, payload, dedupKey)
+	seq, rev, err := rs.answerOnSlack(context.WithoutCancel(ctx), board, id, cardID, slackURL, label, other, via(slug), session, req.Interaction.Type, payload, dedupKey)
 	if err != nil {
 		return 0, 0, http.StatusInternalServerError, err
 	}

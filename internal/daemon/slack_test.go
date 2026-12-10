@@ -202,7 +202,7 @@ func TestASlackAnswerResolvesAnApprovalOrAnInputOnTheBoard(t *testing.T) {
 func TestABoardExplainMorePickLeavesItsSlackCardOpen(t *testing.T) {
 	explained := strings.Replace(syncedCardJSON, `{"id":"answer-2","label":"Hold"}`, `{"id":"answer-2","label":"Hold"},{"id":"more","label":"Explain more"}`, 1)
 	h := newRestHarnessWith(t, `{"version":1,"title":"T","blocks":[`+explained+`]}`, emptyPackLoader(t))
-	h.rs.answerSlack = func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+	h.rs.answerSlack = func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 		t.Error("an Explain more pick answered the Slack card")
 		return slackcards.SlackAnswer{}, nil
 	}
@@ -230,7 +230,7 @@ func TestABoardAnswerOnAnApprovalOrAnInputAnswersItsSlackCard(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
 			h := newRestHarnessWith(t, `{"version":1,"title":"T","blocks":[`+syncedQuestion("c", tt.control)+`]}`, emptyPackLoader(t))
-			h.rs.answerSlack = func(_ context.Context, waits, _, label string, other bool, _ string) (slackcards.SlackAnswer, error) {
+			h.rs.answerSlack = func(_ context.Context, waits, _, label string, other bool, _, _ string) (slackcards.SlackAnswer, error) {
 				calls = append(calls, fmt.Sprintf("%s|%s|%v", waits, label, other))
 				return slackcards.SlackAnswer{Answered: true, Label: label, Other: other}, nil
 			}
@@ -258,7 +258,7 @@ func TestClearingAnApprovalOrBlankingAnInputAsksSlackNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRestHarnessWith(t, `{"version":1,"title":"T","blocks":[`+syncedQuestion("c", tt.control)+`]}`, emptyPackLoader(t))
-			h.rs.answerSlack = func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+			h.rs.answerSlack = func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 				t.Fatal("cc-slack was asked to answer")
 				return slackcards.SlackAnswer{}, nil
 			}
@@ -350,14 +350,14 @@ func (h *restHarness) reduce(t *testing.T) state.State {
 
 func TestBoardPickAnswersTheSlackCardOnce(t *testing.T) {
 	var calls []string
-	h := newSyncedRestHarness(t, func(_ context.Context, waits, card, label string, other bool, via string) (slackcards.SlackAnswer, error) {
-		calls = append(calls, fmt.Sprintf("%s|%s|%s|%v|%s", waits, card, label, other, via))
+	h := newSyncedRestHarness(t, func(_ context.Context, waits, card, label string, other bool, via, boardSession string) (slackcards.SlackAnswer, error) {
+		calls = append(calls, fmt.Sprintf("%s|%s|%s|%v|%s|%s", waits, card, label, other, via, boardSession))
 		return slackcards.SlackAnswer{Answered: true, Label: label}, nil
 	})
 	if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
 		t.Fatalf("pick = %d %s", w.Code, w.Body)
 	}
-	want := []string{"step-3:merge|" + slackPermalink + "|Merge|false|http://example.com/p/board--abcd0000"}
+	want := []string{"step-3:merge|" + slackPermalink + "|Merge|false|http://example.com/p/board--abcd0000|s1"}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("cc-slack calls = %q, want %q", calls, want)
 	}
@@ -375,7 +375,7 @@ func TestBoardPickAnswersTheSlackCardOnce(t *testing.T) {
 
 func TestALaterAnswerOnAResolvedCardCorrectsTheRecordedOne(t *testing.T) {
 	calls := 0
-	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _ string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _, _ string) (slackcards.SlackAnswer, error) {
 		calls++
 		return slackcards.SlackAnswer{Answered: true, Label: label}, nil
 	})
@@ -405,7 +405,7 @@ func TestALaterAnswerOnAResolvedCardCorrectsTheRecordedOne(t *testing.T) {
 
 func TestBoardWriteInLosesToAnEarlierSlackAnswer(t *testing.T) {
 	var sent []string
-	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, other bool, _ string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, other bool, _, _ string) (slackcards.SlackAnswer, error) {
 		sent = append(sent, fmt.Sprintf("%s|%v", label, other))
 		return slackcards.SlackAnswer{Answered: false, Label: "Hold"}, nil
 	})
@@ -428,7 +428,7 @@ func TestBoardWriteInLosesToAnEarlierSlackAnswer(t *testing.T) {
 }
 
 func TestBoardPickThatCannotReachSlackLeavesTheCardOpen(t *testing.T) {
-	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 		return slackcards.SlackAnswer{}, errors.New("cc-slack card-answer: no waiting card")
 	})
 	if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
@@ -490,7 +490,7 @@ func TestSlackCardRefusesACardWhoseChildIDsCollideWithTheBoard(t *testing.T) {
 }
 
 func TestBoardPickLosingToASlackWriteInRecordsTheWriteIn(t *testing.T) {
-	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 		return slackcards.SlackAnswer{Answered: false, Label: "Hold", Other: true}, nil
 	})
 	if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {

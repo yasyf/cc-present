@@ -23,14 +23,21 @@ const slackBoardTitle = "Questions for you"
 
 type groupPoster func(ctx context.Context, session, thread string, card slackcards.StatusCard) (string, error)
 
-type slackAnswerer func(ctx context.Context, waits, card, label string, other bool, via string) (slackcards.SlackAnswer, error)
+type slackAnswerer func(ctx context.Context, waits, card, label string, other bool, via, boardSession string) (slackcards.SlackAnswer, error)
 
-func ccSlackCardAnswer(ctx context.Context, waits, card, label string, other bool, via string) (slackcards.SlackAnswer, error) {
+func ccSlackCardAnswerArgs(waits, card, label string, other bool, via, boardSession string) []string {
 	args := []string{"card-answer", "--waits", waits, "--card", card, "--label", label, "--via", via}
 	if other {
 		args = append(args, "--other")
 	}
-	out, err := slackcards.CCSlack(ctx, args...)
+	if boardSession != "" {
+		args = append(args, "--board-session", boardSession)
+	}
+	return args
+}
+
+func ccSlackCardAnswer(ctx context.Context, waits, card, label string, other bool, via, boardSession string) (slackcards.SlackAnswer, error) {
+	out, err := slackcards.CCSlack(ctx, ccSlackCardAnswerArgs(waits, card, label, other, via, boardSession)...)
 	if err != nil {
 		return slackcards.SlackAnswer{}, err
 	}
@@ -534,62 +541,54 @@ func boardLabel(q doc.Block, it *interaction) (string, bool) {
 	return it.Text, true
 }
 
-func (rs *restServer) answerOnSlack(ctx context.Context, board *reducedBoard, subID, cardID, slackURL, label string, other bool, via, eventType string, payload json.RawMessage, dedupKey string) (int64, int, error) {
-	res, err := rs.answerSlack(ctx, cardID, slackURL, label, other, via)
+func (rs *restServer) answerOnSlack(ctx context.Context, board *reducedBoard, subID, cardID, slackURL, label string, other bool, via, boardSession, eventType string, payload json.RawMessage, dedupKey string) (int64, int, error) {
+	res, err := rs.answerSlack(ctx, cardID, slackURL, label, other, via, boardSession)
 	if lerr := board.lock(ctx, rs.db(), subID); lerr != nil {
 		return 0, 0, lerr
 	}
 	defer board.mu.Unlock()
 	current, currentQ, lerr := syncedCard(board.st.Doc, cardID, board.withdrawn)
-	if lerr != nil || current.Status == slackcards.Resolved || current.Slack.URL != slackURL {
-		return board.seq, board.revision, nil
-	}
-	switch {
-	case err != nil:
-		seq, aerr := appendEvent(ctx, rs.append, &ccevent.Event{
-			SubjectID: subID, Origin: ccevent.OriginHuman, Type: eventType,
-			Payload:  payload,
-			DedupKey: dedupKey,
-		})
-		if aerr != nil {
-			return 0, 0, aerr
+	changed := lerr != nil || current.Status == slackcards.Resolved || current.Slack.URL != slackURL
+	if err == nil && !res.Answered {
+		if changed {
+			return board.seq, board.revision, nil
 		}
-		if _, rerr := appendEvent(ctx, rs.append, &ccevent.Event{
-			SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
-			Payload: mustJSON(map[string]string{"id": randomHex(4), "blockId": cardID, "md": fmt.Sprintf("This answer did not reach the [Slack card](%s): %s", slackURL, err)}),
-		}); rerr != nil {
-			return 0, 0, rerr
-		}
-		return seq, board.revision, nil
-	case res.Answered:
-		seq, aerr := appendEvent(ctx, rs.append, &ccevent.Event{
-			SubjectID: subID, Origin: ccevent.OriginHuman, Type: eventType,
-			Payload:  payload,
-			DedupKey: dedupKey,
-		})
-		if aerr != nil {
-			return 0, 0, aerr
-		}
-		if err := settleCard(ctx, rs.append, subID, current, ""); err != nil {
-			return 0, 0, err
-		}
-		if err := board.catchUp(ctx, rs.db(), subID); err != nil {
-			return 0, 0, err
-		}
-		return seq, board.revision, nil
-	default:
 		seq, aerr := recordAnswer(ctx, rs.append, subID, current, currentQ, res.Label, res.Other, dedupKey)
 		if aerr != nil {
 			return 0, 0, aerr
 		}
-		if err := settleCard(ctx, rs.append, subID, current, fmt.Sprintf("The [Slack card](%s) was answered first: **%s**. This pick did not count.", slackURL, res.Label)); err != nil {
-			return 0, 0, err
+		if serr := settleCard(ctx, rs.append, subID, current, fmt.Sprintf("The [Slack card](%s) was answered first: **%s**. This pick did not count.", slackURL, res.Label)); serr != nil {
+			return 0, 0, serr
 		}
-		if err := board.catchUp(ctx, rs.db(), subID); err != nil {
-			return 0, 0, err
+		if cerr := board.catchUp(ctx, rs.db(), subID); cerr != nil {
+			return 0, 0, cerr
 		}
 		return seq, board.revision, nil
 	}
+	seq, aerr := appendEvent(ctx, rs.append, &ccevent.Event{
+		SubjectID: subID, Origin: ccevent.OriginHuman, Type: eventType,
+		Payload:  payload,
+		DedupKey: dedupKey,
+	})
+	if aerr != nil {
+		return 0, 0, aerr
+	}
+	if !changed {
+		if err != nil {
+			if _, rerr := appendEvent(ctx, rs.append, &ccevent.Event{
+				SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
+				Payload: mustJSON(map[string]string{"id": randomHex(4), "blockId": cardID, "md": fmt.Sprintf("This answer did not reach the [Slack card](%s): %s", slackURL, err)}),
+			}); rerr != nil {
+				return 0, 0, rerr
+			}
+		} else if serr := settleCard(ctx, rs.append, subID, current, ""); serr != nil {
+			return 0, 0, serr
+		}
+	}
+	if cerr := board.catchUp(ctx, rs.db(), subID); cerr != nil {
+		return 0, 0, cerr
+	}
+	return seq, board.revision, nil
 }
 
 var redrawMu sync.Mutex
@@ -658,6 +657,15 @@ func subjectSlug(ctx context.Context, db *sql.DB, subID string) (string, error) 
 		return "", fmt.Errorf("read subject slug: %w", err)
 	}
 	return slug, nil
+}
+
+func subjectSlugAndSession(ctx context.Context, db *sql.DB, subID string) (string, string, error) {
+	var slug string
+	var session sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT slug, session_id FROM subjects WHERE id=?`, subID).Scan(&slug, &session); err != nil {
+		return "", "", fmt.Errorf("read subject slug and session: %w", err)
+	}
+	return slug, session.String, nil
 }
 
 // claimThreads refuses a pr-groups block that newly binds a Slack thread an

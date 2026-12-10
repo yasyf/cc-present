@@ -321,7 +321,7 @@ func TestAnAnsweredSlackCardNeverWithdrawsAndKeepsItsBinding(t *testing.T) {
 
 	t.Run("answered on the board keeps its Slack ref and a correction touches nothing", func(t *testing.T) {
 		answerCalls := 0
-		h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _ string) (slackcards.SlackAnswer, error) {
+		h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _, _ string) (slackcards.SlackAnswer, error) {
 			answerCalls++
 			return slackcards.SlackAnswer{Answered: true, Label: label}, nil
 		})

@@ -193,7 +193,7 @@ func TestSlackMirrorStreamDelivery(t *testing.T) {
 		{
 			name: "pick on the board, card on Slack",
 			run: func(t *testing.T) (*ccstore.Store, string) {
-				h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _ string) (slackcards.SlackAnswer, error) {
+				h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _, _ string) (slackcards.SlackAnswer, error) {
 					return slackcards.SlackAnswer{Answered: true, Label: label}, nil
 				})
 				if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
@@ -207,7 +207,7 @@ func TestSlackMirrorStreamDelivery(t *testing.T) {
 		{
 			name: "board pick that lost the race to an earlier Slack answer",
 			run: func(t *testing.T) (*ccstore.Store, string) {
-				h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+				h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 					return slackcards.SlackAnswer{Answered: false, Label: "Hold"}, nil
 				})
 				reqBody := `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`
@@ -230,7 +230,7 @@ func TestSlackMirrorStreamDelivery(t *testing.T) {
 			name: "board pick that lost the race while slack-sync answered landed in flight",
 			run: func(t *testing.T) (*ccstore.Store, string) {
 				var h *restHarness
-				h = newSyncedRestHarness(t, func(ctx context.Context, _, _, _ string, _ bool, _ string) (slackcards.SlackAnswer, error) {
+				h = newSyncedRestHarness(t, func(ctx context.Context, _, _, _ string, _ bool, _, _ string) (slackcards.SlackAnswer, error) {
 					answer := `{"waits":"step-3:merge","label":"Hold","at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`
 					raw, _ := json.Marshal(body{Answer: json.RawMessage(answer)})
 					hc := ccd.HandlerCtx{
@@ -266,7 +266,7 @@ func TestSlackMirrorStreamDelivery(t *testing.T) {
 			name: "board pick when cc-slack cannot be reached",
 			run: func(t *testing.T) (*ccstore.Store, string) {
 				calls := 0
-				h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+				h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 					calls++
 					return slackcards.SlackAnswer{}, errors.New("cc-slack down")
 				})
@@ -288,7 +288,7 @@ func TestSlackMirrorStreamDelivery(t *testing.T) {
 		{
 			name: "later correction on the board for a resolved Slack-answered card",
 			run: func(t *testing.T) (*ccstore.Store, string) {
-				h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+				h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 					return slackcards.SlackAnswer{Answered: false, Label: "Hold"}, nil
 				})
 				if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
@@ -388,7 +388,7 @@ func TestSlackAnswerRemainsTheHumansInReaders(t *testing.T) {
 	})
 
 	t.Run("board pick lost race to Slack", func(t *testing.T) {
-		h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+		h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 			return slackcards.SlackAnswer{Answered: false, Label: "Hold"}, nil
 		})
 		if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
@@ -469,5 +469,340 @@ func TestBuildServerWithholdsSlackMirrorsEndToEnd(t *testing.T) {
 		if !slices.Contains(browser, wantType) {
 			t.Errorf("BuildServer browser stream %v missing %q", browser, wantType)
 		}
+	}
+}
+
+func TestBoardAnswerPassesBoardSession(t *testing.T) {
+	t.Run("argv carries board-session when set", func(t *testing.T) {
+		const boardURL = "http://127.0.0.1:7000/p/board--abcd0000"
+		tests := []struct {
+			name         string
+			other        bool
+			boardSession string
+			want         []string
+		}{
+			{
+				name:         "option with board session",
+				boardSession: "sess-1",
+				want:         []string{"card-answer", "--waits", "step-3:merge", "--card", slackPermalink, "--label", "Merge", "--via", boardURL, "--board-session", "sess-1"},
+			},
+			{
+				name:         "write-in with board session",
+				other:        true,
+				boardSession: "sess-1",
+				want:         []string{"card-answer", "--waits", "step-3:merge", "--card", slackPermalink, "--label", "After freeze", "--via", boardURL, "--other", "--board-session", "sess-1"},
+			},
+			{
+				name: "empty board session omitted",
+				want: []string{"card-answer", "--waits", "step-3:merge", "--card", slackPermalink, "--label", "Merge", "--via", boardURL},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				label := "Merge"
+				if tt.other {
+					label = "After freeze"
+				}
+				got := ccSlackCardAnswerArgs("step-3:merge", slackPermalink, label, tt.other, boardURL, tt.boardSession)
+				if !slices.Equal(got, tt.want) {
+					t.Fatalf("args = %q, want %q", got, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("HTTP interaction passes board session", func(t *testing.T) {
+		var gotSession, gotVia string
+		h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, via, boardSession string) (slackcards.SlackAnswer, error) {
+			gotVia, gotSession = via, boardSession
+			return slackcards.SlackAnswer{Answered: true, Label: label}, nil
+		})
+		w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("pick = %d %s", w.Code, w.Body)
+		}
+		if gotSession != "s1" || gotVia != "http://example.com/p/board--abcd0000" {
+			t.Fatalf("answerSlack got session=%q via=%q, want s1 and http://example.com/p/board--abcd0000", gotSession, gotVia)
+		}
+		var resp struct {
+			Seq int64 `json:"seq"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		evs, err := loadEventsOfType(t.Context(), h.cc.DB(), h.id, EventChoiceSelected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(evs) != 1 || evs[0].Seq != resp.Seq {
+			t.Fatalf("choice events = %+v, resp seq = %d; want one matching event", evs, resp.Seq)
+		}
+		ts := newTestSSEServer(t, h.cc)
+		if got := readSSEEventTypes(t, ts.URL+"/events?session="+h.id+"&consumer=channel&claude_pid=100&exclude_origin="+ccevent.OriginAgent); !slices.Equal(got, []string{EventChoiceSelected}) {
+			t.Fatalf("channel stream = %v, want [%s]", got, EventChoiceSelected)
+		}
+	})
+
+	t.Run("control interact passes board subject session", func(t *testing.T) {
+		var gotSession, gotVia string
+		h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, via, boardSession string) (slackcards.SlackAnswer, error) {
+			gotVia, gotSession = via, boardSession
+			return slackcards.SlackAnswer{Answered: true, Label: label}, nil
+		})
+		it := `{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}`
+		ctx := t.Context()
+		r := h.rs.handleControlInteract(ctx, ccd.HandlerCtx{
+			Ctx:      ctx,
+			HTTPPort: 7777,
+			Env:      ccd.Envelope{Session: "other-session", Body: mustJSON(body{ID: "board--abcd0000", Interaction: json.RawMessage(it)})},
+		})
+		if !r.OK {
+			t.Fatalf("handleControlInteract: %s", r.Error)
+		}
+		if gotSession != "s1" || gotVia != "http://127.0.0.1:7777/p/board--abcd0000" {
+			t.Fatalf("answerSlack got session=%q via=%q, want s1 and http://127.0.0.1:7777/p/board--abcd0000", gotSession, gotVia)
+		}
+		var res result
+		if err := json.Unmarshal(r.Body, &res); err != nil {
+			t.Fatalf("decode reply: %v", err)
+		}
+		evs, err := loadEventsOfType(ctx, h.cc.DB(), h.id, EventChoiceSelected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(evs) != 1 || evs[0].Seq != res.Rev {
+			t.Fatalf("choice events = %+v, reply rev = %d; want one matching event", evs, res.Rev)
+		}
+		ts := newTestSSEServer(t, h.cc)
+		if got := readSSEEventTypes(t, ts.URL+"/events?session="+h.id+"&consumer=channel&claude_pid=100&exclude_origin="+ccevent.OriginAgent); !slices.Equal(got, []string{EventChoiceSelected}) {
+			t.Fatalf("channel stream = %v, want [%s]", got, EventChoiceSelected)
+		}
+	})
+}
+
+func TestBoardPickRecordedWhenCardChangesMidCall(t *testing.T) {
+	const reboundPermalink = "https://example.slack.com/archives/D1/p1800000009000900"
+	reboundCardJSON := strings.Replace(syncedCardJSON, slackPermalink, reboundPermalink, 1)
+	unsyncedCardJSON := strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, "", 1)
+	resolvedCardJSON := strings.Replace(syncedCardJSON, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+
+	consumers := []string{"channel", "watch-100", "mcp", "steer-100"}
+
+	tests := []struct {
+		name         string
+		mutate       func(ctx context.Context, t *testing.T, h *restHarness) int64
+		answer       slackcards.SlackAnswer
+		answerErr    error
+		wantAppended bool
+		wantOptionID []string
+		wantConsumer []string
+		wantSlackURL string
+		wantResolved bool
+	}{
+		{
+			name: "card rebound mid-call",
+			mutate: func(ctx context.Context, t *testing.T, h *restHarness) int64 {
+				seq, err := appendEvent(ctx, h.cc.AppendEvent, &ccevent.Event{
+					SubjectID: h.id, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+					Payload: blockUpsertedPayload(json.RawMessage(reboundCardJSON), "", Writer{}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return seq
+			},
+			answer:       slackcards.SlackAnswer{Answered: true, Label: "Merge"},
+			wantAppended: true,
+			wantOptionID: []string{"answer-1"},
+			wantConsumer: []string{EventChoiceSelected},
+			wantSlackURL: reboundPermalink,
+		},
+		{
+			name: "card unsynced mid-call",
+			mutate: func(ctx context.Context, t *testing.T, h *restHarness) int64 {
+				seq, err := appendEvent(ctx, h.cc.AppendEvent, &ccevent.Event{
+					SubjectID: h.id, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+					Payload: blockUpsertedPayload(json.RawMessage(unsyncedCardJSON), "", Writer{}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return seq
+			},
+			answer:       slackcards.SlackAnswer{Answered: true, Label: "Merge"},
+			wantAppended: true,
+			wantOptionID: []string{"answer-1"},
+			wantConsumer: []string{EventChoiceSelected},
+		},
+		{
+			name: "card resolved by agent mid-call",
+			mutate: func(ctx context.Context, t *testing.T, h *restHarness) int64 {
+				seq, err := appendEvent(ctx, h.cc.AppendEvent, &ccevent.Event{
+					SubjectID: h.id, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+					Payload: blockUpsertedPayload(json.RawMessage(resolvedCardJSON), "", Writer{}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return seq
+			},
+			answer:       slackcards.SlackAnswer{Answered: true, Label: "Merge"},
+			wantAppended: true,
+			wantOptionID: []string{"answer-1"},
+			wantConsumer: []string{EventChoiceSelected},
+			wantSlackURL: slackPermalink,
+			wantResolved: true,
+		},
+		{
+			name: "cc-slack error with card rebound mid-call",
+			mutate: func(ctx context.Context, t *testing.T, h *restHarness) int64 {
+				seq, err := appendEvent(ctx, h.cc.AppendEvent, &ccevent.Event{
+					SubjectID: h.id, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+					Payload: blockUpsertedPayload(json.RawMessage(reboundCardJSON), "", Writer{}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return seq
+			},
+			answerErr:    errors.New("cc-slack down"),
+			wantAppended: true,
+			wantOptionID: []string{"answer-1"},
+			wantConsumer: []string{EventChoiceSelected},
+			wantSlackURL: reboundPermalink,
+		},
+		{
+			name: "cc-slack error with card unsynced mid-call",
+			mutate: func(ctx context.Context, t *testing.T, h *restHarness) int64 {
+				seq, err := appendEvent(ctx, h.cc.AppendEvent, &ccevent.Event{
+					SubjectID: h.id, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+					Payload: blockUpsertedPayload(json.RawMessage(unsyncedCardJSON), "", Writer{}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return seq
+			},
+			answerErr:    errors.New("cc-slack down"),
+			wantAppended: true,
+			wantOptionID: []string{"answer-1"},
+			wantConsumer: []string{EventChoiceSelected},
+		},
+		{
+			name: "lost race to Slack with slack-sync answered mid-call appends nothing",
+			mutate: func(ctx context.Context, t *testing.T, h *restHarness) int64 {
+				answer := `{"waits":"step-3:merge","label":"Hold","at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`
+				raw, _ := json.Marshal(body{Answer: json.RawMessage(answer)})
+				hc := ccd.HandlerCtx{
+					Ctx:    ctx,
+					Env:    ccd.Envelope{Session: "s1", ClaudePID: 100, Scope: "/repo", Body: raw},
+					Window: subject.Window{Session: "s1", ClaudePID: 100},
+					Scope:  "/repo",
+					Subjects: subject.Resolver{
+						Store:  ccstore.NewSubjectStore(h.cc.DB()),
+						Policy: subject.Policy{Active: func(s subject.Subject) bool { return s.Status == statusOpen }},
+					},
+					DB:     h.cc.DB(),
+					Append: h.cc.AppendEvent,
+				}
+				if r := handleSlackAnswer(hc); !r.OK {
+					t.Fatalf("in-flight slack answer: %s", r.Error)
+				}
+				evs, err := loadEvents(ctx, h.cc.DB(), h.id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return evs[len(evs)-1].Seq
+			},
+			answer:       slackcards.SlackAnswer{Answered: false, Label: "Hold"},
+			wantAppended: false,
+			wantOptionID: []string{"answer-2"},
+			wantConsumer: []string{},
+			wantSlackURL: slackPermalink,
+			wantResolved: true,
+		},
+		{
+			name: "lost race to Slack with card unsynced mid-call appends nothing",
+			mutate: func(ctx context.Context, t *testing.T, h *restHarness) int64 {
+				seq, err := appendEvent(ctx, h.cc.AppendEvent, &ccevent.Event{
+					SubjectID: h.id, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+					Payload: blockUpsertedPayload(json.RawMessage(unsyncedCardJSON), "", Writer{}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return seq
+			},
+			answer:       slackcards.SlackAnswer{Answered: false, Label: "Hold"},
+			wantAppended: false,
+			wantOptionID: nil,
+			wantConsumer: []string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var h *restHarness
+			var midSeq int64
+			h = newSyncedRestHarness(t, func(ctx context.Context, _, _, _ string, _ bool, _, _ string) (slackcards.SlackAnswer, error) {
+				midSeq = tt.mutate(ctx, t, h)
+				return tt.answer, tt.answerErr
+			})
+
+			w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`)
+			if w.Code != http.StatusOK {
+				t.Fatalf("pick = %d %s", w.Code, w.Body)
+			}
+			var resp struct {
+				Seq int64 `json:"seq"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+
+			after, err := loadEventsAfter(t.Context(), h.cc.DB(), h.id, midSeq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantAppended {
+				if len(after) != 1 || after[0].Origin != ccevent.OriginHuman || after[0].Type != EventChoiceSelected {
+					t.Fatalf("events after mid-call change = %+v, want one human choice.selected", after)
+				}
+				if resp.Seq != after[0].Seq {
+					t.Fatalf("response seq = %d, want appended event seq %d", resp.Seq, after[0].Seq)
+				}
+			} else {
+				if len(after) != 0 {
+					t.Fatalf("events after mid-call change = %+v, want none", after)
+				}
+				if resp.Seq != midSeq {
+					t.Fatalf("response seq = %d, want board head seq %d", resp.Seq, midSeq)
+				}
+			}
+
+			st := h.reduce(t)
+			if sel := st.Interactions.Choices["step-3:merge-answer"]; !slices.Equal(sel.OptionIDs, tt.wantOptionID) {
+				t.Fatalf("selection = %v, want %v", sel.OptionIDs, tt.wantOptionID)
+			}
+			card := cardOf(t, st, "step-3:merge")
+			gotSlackURL := ""
+			if card.Slack != nil {
+				gotSlackURL = card.Slack.URL
+			}
+			if gotSlackURL != tt.wantSlackURL {
+				t.Fatalf("card slack URL = %q, want %q", gotSlackURL, tt.wantSlackURL)
+			}
+			if (card.Status == slackcards.Resolved) != tt.wantResolved {
+				t.Fatalf("card status = %q, want resolved=%v", card.Status, tt.wantResolved)
+			}
+
+			ts := newTestSSEServer(t, h.cc)
+			for _, consumer := range consumers {
+				got := readSSEEventTypes(t, ts.URL+"/events?session="+h.id+"&consumer="+consumer+"&claude_pid=100&exclude_origin="+ccevent.OriginAgent)
+				if !slices.Equal(got, tt.wantConsumer) {
+					t.Errorf("consumer %s received %v, want %v", consumer, got, tt.wantConsumer)
+				}
+			}
+		})
 	}
 }
