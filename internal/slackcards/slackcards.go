@@ -674,7 +674,7 @@ func GroupCard(g *doc.PRGroups, group doc.PRGroup, verdicts map[string]state.Dec
 	key := g.ID + ":" + group.ID
 	cards := make([]StatusCard, max(1, len(pages), (max(len(group.PRs), held)+maxPRRows-1)/maxPRRows))
 	for i := range cards {
-		cards[i] = StatusCard{Status: "done", Title: clip(group.Title, maxTitle), Group: key}
+		cards[i] = StatusCard{Status: "done", Title: clip(group.Title, maxTitle), Group: key, Parent: key}
 		if i > 0 {
 			cards[i].Group = fmt.Sprintf("%s:%d", key, i+1)
 		}

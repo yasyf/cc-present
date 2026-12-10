@@ -947,6 +947,15 @@ func blockUpsertedPayload(rawBlock json.RawMessage, after string, w Writer) json
 	}{rawBlock, after, by(w)})
 }
 
+func cardSettledPayload(rawBlock json.RawMessage, slack, reason string, w Writer) json.RawMessage {
+	return mustJSON(struct {
+		Block  json.RawMessage `json:"block"`
+		Slack  string          `json:"slack,omitempty"`
+		Reason string          `json:"reason,omitempty"`
+		writtenBy
+	}{rawBlock, slack, reason, by(w)})
+}
+
 func blockRemovedPayload(id, slack, reason, replacedBy string, w Writer) json.RawMessage {
 	return mustJSON(struct {
 		ID         string `json:"id"`

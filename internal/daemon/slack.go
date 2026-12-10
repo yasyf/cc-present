@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -223,18 +224,23 @@ func handleSlackAnswer(hc ccd.HandlerCtx) ccd.Reply {
 	}
 	defer board.mu.Unlock()
 	st := &board.st
+	if loc, ok := doc.Locate(st.Doc, a.Waits); ok && loc.Kind == doc.TopLevel {
+		if c, ok := loc.Block.(*doc.Card); ok && c.Status == slackcards.Resolved {
+			return okReply(result{})
+		}
+	}
 	card, q, err := syncedCard(st.Doc, a.Waits)
 	if err != nil {
 		return errReply(err.Error())
-	}
-	if card.Status == slackcards.Resolved {
-		return okReply(result{})
 	}
 	if err := recordAnswer(hc.Ctx, hc.Append, sub.ID, card, q, a.Label, a.Other); err != nil {
 		return errReply(err.Error())
 	}
 	note := fmt.Sprintf("Answered on [Slack](%s) at %s: **%s**", a.Permalink, a.At.Local().Format(time.Kitchen), a.Label)
 	if err := settleCard(hc.Ctx, hc.Append, sub.ID, card, note); err != nil {
+		return errReply(err.Error())
+	}
+	if err := board.catchUp(hc.Ctx, hc.DB, sub.ID); err != nil {
 		return errReply(err.Error())
 	}
 	return okReply(result{})
@@ -276,7 +282,55 @@ func handleSlackDecided(hc ccd.HandlerCtx) ccd.Reply {
 	}); err != nil {
 		return errReply(err.Error())
 	}
+	if err := board.catchUp(hc.Ctx, hc.DB, sub.ID); err != nil {
+		return errReply(err.Error())
+	}
+	if err := settleDecidedGroup(hc.Ctx, hc.DB, hc.Append, board, sub.ID, blockID, rowID, d); err != nil {
+		return errReply(err.Error())
+	}
 	return okReply(result{})
+}
+
+func settleDecidedGroup(ctx context.Context, db *sql.DB, appendFn ccd.AppendFunc, board *reducedBoard, subID, blockID, rowID string, d slackcards.Decided) error {
+	blk, top, err := findBlock(board.st.Doc, blockID)
+	if err != nil {
+		return nil
+	}
+	switch blk := blk.(type) {
+	case *doc.Triage:
+		loc, _ := doc.Locate(board.st.Doc, top)
+		card, ok := loc.Block.(*doc.Card)
+		if !ok || card.Slack == nil || card.Status == slackcards.Resolved {
+			return nil
+		}
+		if q, ok := slackcards.Question(card); !ok || q.BlockID() != blk.ID || !triageSettled(blk, board.st.Interactions.Triage[blk.ID]) {
+			return nil
+		}
+		note := fmt.Sprintf("Answered on [Slack](%s) at %s", d.Permalink, d.At.Local().Format(time.Kitchen))
+		if err := settleCard(ctx, appendFn, subID, card, note); err != nil {
+			return err
+		}
+		return board.catchUp(ctx, db, subID)
+	case *doc.PRGroups:
+		if blk.Thread() == "" || d.Permalink == "" {
+			return nil
+		}
+		for _, group := range blk.Groups {
+			if !slices.ContainsFunc(group.PRs, func(r doc.PRRow) bool { return doc.RowID(r.Number) == rowID }) {
+				continue
+			}
+			if !groupOpen(slackcards.GroupCard(blk, group, board.st.Interactions.Triage[blk.ID], true, 0)) {
+				waits := blk.ID + ":" + group.ID
+				go func(bgCtx context.Context) {
+					if err := deleteMirroredGroup(bgCtx, db, waits, d.Permalink); err != nil {
+						slog.Warn("delete resolved pr-groups slack card", "subject", subID, "group", waits, "slack", d.Permalink, "err", err)
+					}
+				}(context.WithoutCancel(ctx))
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 func tappedRow(d *doc.Doc, tap slackcards.Decided) (block, row, head, verdict string, err error) {
@@ -352,14 +406,17 @@ func recordAnswer(ctx context.Context, appendFn ccd.AppendFunc, subID string, ca
 const slackAnswerLane = "slack-answer"
 
 func settleCard(ctx context.Context, appendFn ccd.AppendFunc, subID string, card *doc.Card, note string) error {
+	slackURL := mirroredCopy(card)
 	resolved := *card
 	resolved.Status = slackcards.Resolved
+	resolved.Slack = nil
 	raw, err := json.Marshal(&resolved)
 	if err != nil {
 		return err
 	}
 	if _, err := appendEvent(ctx, appendFn, &ccevent.Event{
-		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventBlockUpserted, Payload: blockUpsertedPayload(raw, "", Writer{Lane: slackAnswerLane, keepOwner: true}),
+		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+		Payload: cardSettledPayload(raw, slackURL, answeredWithdrawReason, Writer{Lane: slackAnswerLane, keepOwner: true}),
 	}); err != nil {
 		return err
 	}
@@ -432,12 +489,18 @@ func (rs *restServer) answerOnSlack(ctx context.Context, board *reducedBoard, su
 		})
 		return err
 	case res.Answered:
-		return settleCard(ctx, rs.append, subID, current, "")
+		if err := settleCard(ctx, rs.append, subID, current, ""); err != nil {
+			return err
+		}
+		return board.catchUp(ctx, rs.db(), subID)
 	default:
 		if err := recordAnswer(ctx, rs.append, subID, current, currentQ, res.Label, res.Other); err != nil {
 			return err
 		}
-		return settleCard(ctx, rs.append, subID, current, fmt.Sprintf("The [Slack card](%s) was answered first: **%s**. This pick did not count.", card.Slack.URL, res.Label))
+		if err := settleCard(ctx, rs.append, subID, current, fmt.Sprintf("The [Slack card](%s) was answered first: **%s**. This pick did not count.", card.Slack.URL, res.Label)); err != nil {
+			return err
+		}
+		return board.catchUp(ctx, rs.db(), subID)
 	}
 }
 
@@ -450,55 +513,114 @@ func (rs *restServer) redrawGroupCards(ctx context.Context, subID string, it *in
 	if err != nil {
 		return err
 	}
-	thread, cards, err := groupCards(&board.st, it)
-	board.mu.Unlock()
-	if err != nil || len(cards) == 0 {
+	b, top, err := findBlock(board.st.Doc, it.BlockID)
+	if err != nil {
+		board.mu.Unlock()
 		return err
+	}
+	if tr, ok := b.(*doc.Triage); ok {
+		loc, _ := doc.Locate(board.st.Doc, top)
+		card, ok := loc.Block.(*doc.Card)
+		if !ok || card.Slack == nil {
+			board.mu.Unlock()
+			return nil
+		}
+		if q, ok := slackcards.Question(card); !ok || q.BlockID() != tr.ID {
+			board.mu.Unlock()
+			return nil
+		}
+		if triageSettled(tr, board.st.Interactions.Triage[tr.ID]) {
+			board.mu.Unlock()
+			return rs.settleTriageCard(ctx, subID, card.ID, tr.ID)
+		}
+		cards := slackcards.Cards(card, tr, board.st.Interactions.Triage[tr.ID], slackcards.PostsOf(board.st.Doc))
+		board.mu.Unlock()
+		return rs.postGroups(ctx, subID, "", [][]slackcards.StatusCard{cards})
+	}
+	g, ok := b.(*doc.PRGroups)
+	if !ok || g.Thread() == "" {
+		board.mu.Unlock()
+		return nil
+	}
+	var groups [][]slackcards.StatusCard
+	for _, group := range g.Groups {
+		if slices.ContainsFunc(group.PRs, func(r doc.PRRow) bool { _, ok := it.Verdicts[doc.RowID(r.Number)]; return ok }) {
+			groups = append(groups, slackcards.GroupCard(g, group, board.st.Interactions.Triage[g.ID], true, 0))
+		}
+	}
+	thread := g.Thread()
+	board.mu.Unlock()
+	return rs.postGroups(ctx, subID, thread, groups)
+}
+
+func (rs *restServer) settleTriageCard(ctx context.Context, subID, cardID, triageID string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	board, err := caughtUp(ctx, rs.db(), subID)
+	if err != nil {
+		return err
+	}
+	defer board.mu.Unlock()
+	loc, ok := doc.Locate(board.st.Doc, cardID)
+	if !ok || loc.Kind != doc.TopLevel {
+		return nil
+	}
+	card, ok := loc.Block.(*doc.Card)
+	if !ok || card.Slack == nil || card.Status == slackcards.Resolved {
+		return nil
+	}
+	q, ok := slackcards.Question(card)
+	tr, isTriage := q.(*doc.Triage)
+	if !ok || !isTriage || tr.ID != triageID || !triageSettled(tr, board.st.Interactions.Triage[tr.ID]) {
+		return nil
+	}
+	if err := settleCard(ctx, rs.append, subID, card, ""); err != nil {
+		return err
+	}
+	return board.catchUp(ctx, rs.db(), subID)
+}
+
+func (rs *restServer) postGroups(ctx context.Context, subID, thread string, groups [][]slackcards.StatusCard) error {
+	if len(groups) == 0 {
+		return nil
 	}
 	var session sql.NullString
 	if err := rs.db().QueryRowContext(ctx, `SELECT session_id FROM subjects WHERE id=?`, subID).Scan(&session); err != nil {
 		return fmt.Errorf("read subject session: %w", err)
 	}
 	var errs []error
-	for _, card := range cards {
-		if _, err := rs.postGroup(ctx, session.String, thread, card); err != nil {
-			errs = append(errs, err)
+	for _, cards := range groups {
+		if len(cards) == 0 {
+			continue
+		}
+		if !groupOpen(cards) {
+			permalink, err := rs.postGroup(ctx, session.String, thread, cards[0])
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if permalink != "" {
+				if err := deleteMirroredGroup(ctx, rs.db(), cards[0].Group, permalink); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			continue
+		}
+		for _, card := range cards {
+			if _, err := rs.postGroup(ctx, session.String, thread, card); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func groupCards(st *state.State, it *interaction) (string, []slackcards.StatusCard, error) {
-	b, top, err := findBlock(st.Doc, it.BlockID)
-	if err != nil {
-		return "", nil, err
-	}
-	if tr, ok := b.(*doc.Triage); ok {
-		return "", triageCards(st, top, tr), nil
-	}
-	g, ok := b.(*doc.PRGroups)
-	if !ok || g.Thread() == "" {
-		return "", nil, nil
-	}
-	var cards []slackcards.StatusCard
-	for _, group := range g.Groups {
-		if slices.ContainsFunc(group.PRs, func(r doc.PRRow) bool { _, ok := it.Verdicts[doc.RowID(r.Number)]; return ok }) {
-			cards = append(cards, slackcards.GroupCard(g, group, st.Interactions.Triage[g.ID], true, 0)...)
-		}
-	}
-	return g.Thread(), cards, nil
+func triageSettled(tr *doc.Triage, verdicts map[string]state.Decision) bool {
+	return !slices.ContainsFunc(tr.Items, func(item doc.Item) bool { _, ok := verdicts[item.ID]; return !ok })
 }
 
-func triageCards(st *state.State, top string, tr *doc.Triage) []slackcards.StatusCard {
-	loc, _ := doc.Locate(st.Doc, top)
-	card, ok := loc.Block.(*doc.Card)
-	if !ok || card.Slack == nil {
-		return nil
-	}
-	if _, ok := slackcards.Question(card); !ok {
-		return nil
-	}
-	return slackcards.Cards(card, tr, st.Interactions.Triage[tr.ID], slackcards.PostsOf(st.Doc))
+func groupOpen(cards []slackcards.StatusCard) bool {
+	return slices.ContainsFunc(cards, func(c slackcards.StatusCard) bool { return len(c.Rows) > 0 })
 }
 
 func subjectSlug(ctx context.Context, db *sql.DB, subID string) (string, error) {
