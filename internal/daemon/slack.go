@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -321,11 +320,8 @@ func settleDecidedGroup(ctx context.Context, db *sql.DB, appendFn ccd.AppendFunc
 			}
 			if !groupOpen(slackcards.GroupCard(blk, group, board.st.Interactions.Triage[blk.ID], true, 0)) {
 				waits := blk.ID + ":" + group.ID
-				go func(bgCtx context.Context) {
-					if err := deleteMirroredGroup(bgCtx, db, waits, d.Permalink); err != nil {
-						slog.Warn("delete resolved pr-groups slack card", "subject", subID, "group", waits, "slack", d.Permalink, "err", err)
-					}
-				}(context.WithoutCancel(ctx))
+				note := fmt.Sprintf("Answered on [Slack](%s) at %s", d.Permalink, d.At.Local().Format(time.Kitchen))
+				return oweGroupDeleteLocked(ctx, db, appendFn, board, subID, blk.ID, waits, d.Permalink, note)
 			}
 			return nil
 		}
@@ -535,7 +531,7 @@ func (rs *restServer) redrawGroupCards(ctx context.Context, subID string, it *in
 		}
 		cards := slackcards.Cards(card, tr, board.st.Interactions.Triage[tr.ID], slackcards.PostsOf(board.st.Doc))
 		board.mu.Unlock()
-		return rs.postGroups(ctx, subID, "", [][]slackcards.StatusCard{cards})
+		return rs.postGroups(ctx, subID, "", "", [][]slackcards.StatusCard{cards})
 	}
 	g, ok := b.(*doc.PRGroups)
 	if !ok || g.Thread() == "" {
@@ -548,9 +544,9 @@ func (rs *restServer) redrawGroupCards(ctx context.Context, subID string, it *in
 			groups = append(groups, slackcards.GroupCard(g, group, board.st.Interactions.Triage[g.ID], true, 0))
 		}
 	}
-	thread := g.Thread()
+	blockID, thread := g.ID, g.Thread()
 	board.mu.Unlock()
-	return rs.postGroups(ctx, subID, thread, groups)
+	return rs.postGroups(ctx, subID, blockID, thread, groups)
 }
 
 func (rs *restServer) settleTriageCard(ctx context.Context, subID, cardID, triageID string) error {
@@ -580,7 +576,7 @@ func (rs *restServer) settleTriageCard(ctx context.Context, subID, cardID, triag
 	return board.catchUp(ctx, rs.db(), subID)
 }
 
-func (rs *restServer) postGroups(ctx context.Context, subID, thread string, groups [][]slackcards.StatusCard) error {
+func (rs *restServer) postGroups(ctx context.Context, subID, blockID, thread string, groups [][]slackcards.StatusCard) error {
 	if len(groups) == 0 {
 		return nil
 	}
@@ -600,7 +596,8 @@ func (rs *restServer) postGroups(ctx context.Context, subID, thread string, grou
 				continue
 			}
 			if permalink != "" {
-				if err := deleteMirroredGroup(ctx, rs.db(), cards[0].Group, permalink); err != nil {
+				note := fmt.Sprintf("Answered on the board ([Slack](%s))", permalink)
+				if err := rs.oweGroupDelete(ctx, subID, blockID, cards[0].Group, permalink, note); err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -613,6 +610,54 @@ func (rs *restServer) postGroups(ctx context.Context, subID, thread string, grou
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (rs *restServer) oweGroupDelete(ctx context.Context, subID, blockID, waits, permalink, note string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	board, err := caughtUp(ctx, rs.db(), subID)
+	if err != nil {
+		return err
+	}
+	defer board.mu.Unlock()
+	loc, ok := doc.Locate(board.st.Doc, blockID)
+	if !ok {
+		return nil
+	}
+	g, ok := loc.Block.(*doc.PRGroups)
+	if !ok || !groupClosed(g, waits, board.st.Interactions.Triage[g.ID]) {
+		return nil
+	}
+	return oweGroupDeleteLocked(ctx, rs.db(), rs.append, board, subID, blockID, waits, permalink, note)
+}
+
+func oweGroupDeleteLocked(ctx context.Context, db *sql.DB, appendFn ccd.AppendFunc, board *reducedBoard, subID, blockID, waits, permalink, note string) error {
+	if permalink == "" || board.withdrawn[permalink] || owedHasSlack(board.owed, permalink) {
+		return nil
+	}
+	if _, err := appendEvent(ctx, appendFn, &ccevent.Event{
+		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
+		Payload: mustJSON(map[string]string{
+			"id":      randomHex(4),
+			"blockId": blockID,
+			"md":      note,
+			"slack":   permalink,
+			"waits":   waits,
+			"reason":  answeredWithdrawReason,
+		}),
+	}); err != nil {
+		return err
+	}
+	return board.catchUp(ctx, db, subID)
+}
+
+func groupClosed(g *doc.PRGroups, waits string, verdicts map[string]state.Decision) bool {
+	for _, group := range g.Groups {
+		if g.ID+":"+group.ID == waits {
+			return !groupOpen(slackcards.GroupCard(g, group, verdicts, true, 0))
+		}
+	}
+	return false
 }
 
 func triageSettled(tr *doc.Triage, verdicts map[string]state.Decision) bool {

@@ -45,8 +45,8 @@ type owedCard struct {
 }
 
 type withdrawal struct {
-	slack, reason string
-	answered      bool
+	slack, reason, waits string
+	answered             bool
 }
 
 type droppedCard struct {
@@ -129,6 +129,7 @@ func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdr
 				ID string `json:"id"`
 			} `json:"block"`
 			Slack    string        `json:"slack"`
+			Waits    string        `json:"waits"`
 			Reason   string        `json:"reason"`
 			Dropped  []droppedCard `json:"dropped"`
 			Withdrew int64         `json:"withdrew"`
@@ -163,6 +164,10 @@ func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdr
 			if url != "" {
 				withdrawn[url] = true
 				dropOwedSlack(owed, url)
+			}
+		case ev.Type == EventReplyCreated && p.Slack != "" && p.Waits != "":
+			if !withdrawn[p.Slack] && !owedHasSlack(owed, p.Slack) {
+				owed[owedCard{ev.Seq, p.BlockID}] = withdrawal{slack: p.Slack, waits: p.Waits, reason: cmp.Or(p.Reason, answeredWithdrawReason), answered: true}
 			}
 		}
 	}
@@ -201,6 +206,22 @@ func stillOwed(st *state.State, key owedCard, w withdrawal) bool {
 	if !w.answered {
 		return true
 	}
+	if w.waits != "" {
+		loc, ok := doc.Locate(st.Doc, key.card)
+		if !ok {
+			return true
+		}
+		g, ok := loc.Block.(*doc.PRGroups)
+		if !ok {
+			return true
+		}
+		for _, group := range g.Groups {
+			if g.ID+":"+group.ID == w.waits {
+				return !groupOpen(slackcards.GroupCard(g, group, st.Interactions.Triage[g.ID], true, 0))
+			}
+		}
+		return true
+	}
 	if liveOpenSlack(st.Doc, w.slack) {
 		return false
 	}
@@ -229,7 +250,7 @@ func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, b
 		return false, nil
 	}
 	board.mu.Unlock()
-	if err := m.delete(ctx, key.card, w.slack); err != nil {
+	if err := m.delete(ctx, cmp.Or(w.waits, key.card), w.slack); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -271,12 +292,4 @@ func (m *slackMirror) settle(ctx context.Context, db *sql.DB, subID string, boar
 	if slices.ContainsFunc(slices.Collect(maps.Keys(board.owed)), func(key owedCard) bool { _, tried := owed[key]; return !tried }) {
 		board.settleOwed(ctx, db, subID)
 	}
-}
-
-func deleteMirroredGroup(ctx context.Context, db *sql.DB, waits, permalink string) error {
-	m, ok := mirrors.Load(db)
-	if !ok {
-		return nil
-	}
-	return m.(*slackMirror).delete(ctx, waits, permalink)
 }
