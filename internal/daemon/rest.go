@@ -213,7 +213,9 @@ func (rs *restServer) handleInteractions(w http.ResponseWriter, r *http.Request)
 	board := boardFor(rs.db(), id)
 	board.answering.Lock()
 	defer board.answering.Unlock()
-	seq, card, q, status, err := rs.recordInteraction(r.Context(), board, id, &req, r.RemoteAddr)
+	seq, _, status, err := rs.recordInteraction(r.Context(), board, id, &req, r.RemoteAddr, func(slug string) string {
+		return "http://" + r.Host + "/p/" + slug
+	})
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return
@@ -224,17 +226,6 @@ func (rs *restServer) handleInteractions(w http.ResponseWriter, r *http.Request)
 				slog.Error("redraw pr-groups slack cards", "subject", id, "block", it.BlockID, "err", err)
 			}
 		}(context.WithoutCancel(r.Context()), req.Interaction)
-	}
-	if card != nil {
-		slug, err := subjectSlug(r.Context(), rs.db(), id)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := rs.answerOnSlack(context.WithoutCancel(r.Context()), board, id, card, q, &req.Interaction, "http://"+r.Host+"/p/"+slug); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"seq": seq})
 }
@@ -272,35 +263,75 @@ func (rs *restServer) handleTouching(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
-func (rs *restServer) recordInteraction(ctx context.Context, board *reducedBoard, id string, req *interactionReq, remoteAddr string) (int64, *doc.Card, doc.Block, int, error) {
+func (rs *restServer) recordInteraction(ctx context.Context, board *reducedBoard, id string, req *interactionReq, remoteAddr string, via func(slug string) string) (int64, int, int, error) {
 	if err := board.lock(ctx, rs.db(), id); err != nil {
-		return 0, nil, nil, http.StatusInternalServerError, err
+		return 0, 0, http.StatusInternalServerError, err
 	}
-	defer board.mu.Unlock()
 	st := &board.st
 	if st.Interactions.Closed.Value {
-		return 0, nil, nil, http.StatusConflict, errors.New("presentation is closed")
+		board.mu.Unlock()
+		return 0, 0, http.StatusConflict, errors.New("presentation is closed")
 	}
 	if req.Interaction.Type == EventFeedbackCreated && !rs.mayPostNote(ctx, st.Doc.Blocks, req.Interaction.BlockID, remoteAddr) {
-		return 0, nil, nil, http.StatusForbidden, fmt.Errorf("this device may not post notes on %q", req.Interaction.BlockID)
+		board.mu.Unlock()
+		return 0, 0, http.StatusForbidden, fmt.Errorf("this device may not post notes on %q", req.Interaction.BlockID)
 	}
 	payload, err := validateInteraction(st, board.revision, &req.Interaction, rs.packs.Current(), time.Now())
 	if err != nil {
-		return 0, nil, nil, http.StatusBadRequest, err
+		board.mu.Unlock()
+		return 0, 0, http.StatusBadRequest, err
 	}
+	dedupKey := req.Interaction.Type + ":" + req.Interaction.BlockID + ":" + req.Nonce
 	card, q := slackQuestion(st, &req.Interaction, board.withdrawn)
 	if card != nil && card.Status == slackcards.Resolved {
 		card, q = nil, nil
 	}
-	seq, err := appendEvent(ctx, rs.append, &ccevent.Event{
-		SubjectID: id, Origin: ccevent.OriginHuman, Type: req.Interaction.Type,
-		Payload:  payload,
-		DedupKey: req.Interaction.Type + ":" + req.Interaction.BlockID + ":" + req.Nonce,
-	})
-	if err != nil {
-		return 0, nil, nil, http.StatusInternalServerError, err
+	if card == nil {
+		rev := board.revision
+		seq, err := appendEvent(ctx, rs.append, &ccevent.Event{
+			SubjectID: id, Origin: ccevent.OriginHuman, Type: req.Interaction.Type,
+			Payload:  payload,
+			DedupKey: dedupKey,
+		})
+		board.mu.Unlock()
+		if err != nil {
+			return 0, 0, http.StatusInternalServerError, err
+		}
+		return seq, rev, http.StatusOK, nil
 	}
-	return seq, card, q, http.StatusOK, nil
+	if seq, ok, err := existingDedupSeq(ctx, rs.db(), id, dedupKey); err != nil {
+		board.mu.Unlock()
+		return 0, 0, http.StatusInternalServerError, err
+	} else if ok {
+		rev := board.revision
+		board.mu.Unlock()
+		return seq, rev, http.StatusOK, nil
+	}
+	cardID, slackURL := card.ID, card.Slack.URL
+	label, other := boardLabel(q, &req.Interaction)
+	board.mu.Unlock()
+
+	slug, err := subjectSlug(ctx, rs.db(), id)
+	if err != nil {
+		return 0, 0, http.StatusInternalServerError, err
+	}
+	seq, rev, err := rs.answerOnSlack(context.WithoutCancel(ctx), board, id, cardID, slackURL, label, other, via(slug), req.Interaction.Type, payload, dedupKey)
+	if err != nil {
+		return 0, 0, http.StatusInternalServerError, err
+	}
+	return seq, rev, http.StatusOK, nil
+}
+
+func existingDedupSeq(ctx context.Context, db *sql.DB, subID, key string) (int64, bool, error) {
+	var seq int64
+	err := db.QueryRowContext(ctx, `SELECT seq FROM events WHERE subject_id=? AND dedup_key=?`, subID, key).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return seq, true, nil
 }
 
 func (rs *restServer) mayPostNote(ctx context.Context, blocks []doc.Block, blockID, remoteAddr string) bool {

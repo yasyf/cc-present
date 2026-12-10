@@ -78,6 +78,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 		// the hooks emit — correct even for the Connectivity zero value.
 		PresenceEventType: c.Type(),
 		OnPresenceChange:  c.OnPresenceChange,
+		WithholdFrame:     isSlackMirrorFrame,
 		BootReconcile: func(ctx context.Context, s *ccd.Server) error {
 			if err := ast.Prepare(); err != nil {
 				return err

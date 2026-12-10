@@ -74,7 +74,9 @@ func (rs *restServer) handleControlInteract(ctx context.Context, hc ccd.HandlerC
 	board.answering.Lock()
 	defer board.answering.Unlock()
 
-	seq, card, q, _, err := rs.recordInteraction(ctx, board, id, &req, "127.0.0.1:0")
+	seq, rev, _, err := rs.recordInteraction(ctx, board, id, &req, "127.0.0.1:0", func(slug string) string {
+		return artifactURL(hc.HTTPPort, slug)
+	})
 	if err != nil {
 		return errReply(err.Error())
 	}
@@ -89,15 +91,10 @@ func (rs *restServer) handleControlInteract(ctx context.Context, hc ccd.HandlerC
 			}
 		}(context.WithoutCancel(ctx), it)
 	}
-	if card != nil {
-		if err := rs.answerOnSlack(context.WithoutCancel(ctx), board, id, card, q, &it, artifactURL(hc.HTTPPort, slug)); err != nil {
-			return errReply(err.Error())
-		}
-	}
 	raw, _ := json.Marshal(result{
 		Rev:      seq,
 		Slug:     slug,
-		Revision: board.revision,
+		Revision: rev,
 		URL:      artifactURL(hc.HTTPPort, slug),
 	})
 	return ccd.Reply{OK: true, SubjectID: id, HTTPPort: hc.HTTPPort, Body: raw}

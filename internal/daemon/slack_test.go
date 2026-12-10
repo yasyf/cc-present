@@ -289,7 +289,7 @@ func TestRewritingACardKeepsItsSlackPost(t *testing.T) {
 	}
 }
 
-func TestASlackAnswerReachesAWatcherAsTheHumansOwn(t *testing.T) {
+func TestASlackAnswerRecordsAsTheHumansOwnAndWithholdsEcho(t *testing.T) {
 	tests := []struct {
 		name    string
 		control string
@@ -317,6 +317,9 @@ func TestASlackAnswerReachesAWatcherAsTheHumansOwn(t *testing.T) {
 			events := h.eventsOfType(t, r.SubjectID, tt.event)
 			if len(events) != 1 || events[0].Origin != ccevent.OriginHuman {
 				t.Fatalf("%s events = %+v, want one from the human", tt.event, events)
+			}
+			if !isSlackMirrorFrame("", events[0]) {
+				t.Errorf("%s event %s was not marked as a Slack mirror frame", tt.event, events[0].Payload)
 			}
 			if !strings.Contains(string(events[0].Payload), tt.payload) {
 				t.Errorf("payload %s lacks %s", events[0].Payload, tt.payload)
@@ -1083,9 +1086,12 @@ func TestSlackUndoneReopensChoiceDecisionAndInputCards(t *testing.T) {
 			if len(added) != 3 {
 				t.Fatalf("undo appended %d events, want 3", len(added))
 			}
-			for _, ev := range added {
-				if ev.Origin != ccevent.OriginHuman {
-					t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginHuman)
+			if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", added[0]) {
+				t.Errorf("undo clear event %s had origin %q payload %s, want human Slack mirror", added[0].Type, added[0].Origin, added[0].Payload)
+			}
+			for _, ev := range added[1:] {
+				if ev.Origin != ccevent.OriginAgent {
+					t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginAgent)
 				}
 			}
 			if tt.wantChoice && !strings.Contains(string(added[0].Payload), `"optionIds":[]`) {
@@ -1165,9 +1171,16 @@ func TestSlackUndoneReopensADeletedCardWithoutItsBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ev := range after[len(before):] {
-		if ev.Origin != ccevent.OriginHuman {
-			t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginHuman)
+	added := after[len(before):]
+	if len(added) != 3 {
+		t.Fatalf("undo appended %d events, want 3", len(added))
+	}
+	if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", added[0]) {
+		t.Errorf("undo clear event %s had origin %q payload %s, want human Slack mirror", added[0].Type, added[0].Origin, added[0].Payload)
+	}
+	for _, ev := range added[1:] {
+		if ev.Origin != ccevent.OriginAgent {
+			t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginAgent)
 		}
 	}
 }
