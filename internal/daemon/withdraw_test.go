@@ -258,7 +258,8 @@ func TestAFailedDeleteRetriesOnTheBoardsNextEvent(t *testing.T) {
 	if got := deletedReplies(t, h, sub); len(got) != 0 {
 		t.Fatalf("a failed delete was recorded as deleted: %q", got)
 	}
-	postSynced(t, h, strings.ReplaceAll(syncedCardJSON, "step-3:merge", "step-4:release"))
+	const secondPermalink = "https://example.slack.com/archives/D1/p1800000002000200"
+	postSynced(t, h, strings.Replace(strings.ReplaceAll(syncedCardJSON, "step-3:merge", "step-4:release"), slackPermalink, secondPermalink, 1))
 	board, err := caughtUp(context.Background(), h.cc.DB(), sub)
 	if err != nil {
 		t.Fatal(err)
@@ -1258,11 +1259,12 @@ func TestSlackCardDropsWithdrawnBindingAndStoresANewPermalink(t *testing.T) {
 func TestTrackWithdrawalsDedupesWaitsWithoutSlack(t *testing.T) {
 	owed := map[owedCard]withdrawal{}
 	withdrawn := map[string]bool{}
+	seen := map[string]owedCard{}
 	events := []state.Event{
 		{Seq: 1, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r1", "blockId": "pg", "md": "Answered on the board", "waits": "pg:g1", "reason": answeredWithdrawReason})},
 		{Seq: 2, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r2", "blockId": "pg", "md": "Answered on the board", "waits": "pg:g1", "reason": answeredWithdrawReason})},
 	}
-	if err := trackWithdrawals(events, owed, withdrawn); err != nil {
+	if err := trackWithdrawals(events, owed, withdrawn, seen); err != nil {
 		t.Fatal(err)
 	}
 	want := owedCard{seq: 1, card: "pg"}
@@ -1272,7 +1274,7 @@ func TestTrackWithdrawalsDedupesWaitsWithoutSlack(t *testing.T) {
 	done := []state.Event{
 		{Seq: 3, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r3", "blockId": "pg", "md": "Deleted from Slack: answered", "withdrew": 1, "slack": slackPermalink, "waits": "pg:g1"})},
 	}
-	if err := trackWithdrawals(done, owed, withdrawn); err != nil {
+	if err := trackWithdrawals(done, owed, withdrawn, seen); err != nil {
 		t.Fatal(err)
 	}
 	if len(owed) != 0 || !withdrawn[slackPermalink] {
@@ -1281,7 +1283,7 @@ func TestTrackWithdrawalsDedupesWaitsWithoutSlack(t *testing.T) {
 	reclosed := []state.Event{
 		{Seq: 4, Type: EventReplyCreated, Payload: mustJSON(map[string]any{"id": "r4", "blockId": "pg", "md": "Answered on the board", "waits": "pg:g1", "reason": answeredWithdrawReason})},
 	}
-	if err := trackWithdrawals(reclosed, owed, withdrawn); err != nil {
+	if err := trackWithdrawals(reclosed, owed, withdrawn, seen); err != nil {
 		t.Fatal(err)
 	}
 	wantNext := owedCard{seq: 4, card: "pg"}
@@ -1393,4 +1395,288 @@ func TestAHungDeleteTimesOutAndRetriesOnTheBoardsNextEvent(t *testing.T) {
 	if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{"Deleted from Slack: answered"}) {
 		t.Fatalf("deleted replies = %q, want one answered deletion", got)
 	}
+}
+
+func TestALegacyDocReplaceDroppingAResolvedCardDeletesItOnce(t *testing.T) {
+	h := newHarness(t)
+	sub, settleSeq := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+	replacement := json.RawMessage(`{"version":1,"title":"Board","blocks":[{"id":"note","type":"markdown","md":"next round"}]}`)
+	if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+		SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
+		Payload: docReplacedPayload(replacement, 2, nil, nil, Writer{}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	forgetBoardsExcept(h.cc.DB(), nil)
+
+	f := &fakeDeleter{}
+	mirrorTo(t, h, f)
+	if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+		t.Fatal(err)
+	}
+	settled(t, h, sub)
+	want := deleteCall{"step-3:merge", slackPermalink}
+	if got := f.made(); !slices.Equal(got, []deleteCall{want}) {
+		t.Fatalf("deletes = %+v, want only %+v", got, want)
+	}
+	var withdrew []replyRecord
+	for _, r := range replyRecordsFrom(t, h.cc, sub) {
+		if r.withdrew != 0 {
+			withdrew = append(withdrew, r)
+		}
+	}
+	if len(withdrew) != 1 || withdrew[0].blockID != "step-3:merge" || withdrew[0].md != deletedFromSlackPrefix+defaultWithdrawReason || withdrew[0].withdrew != settleSeq || withdrew[0].slack != slackPermalink {
+		t.Fatalf("withdrew replies = %+v, want one deletion carrying %q for seq %d", withdrew, slackPermalink, settleSeq)
+	}
+	if upserts := h.eventsOfType(t, sub, EventBlockUpserted); len(upserts) != 1 {
+		t.Fatalf("upserts = %d, want no re-stamping upsert for old cards", len(upserts))
+	}
+
+	forgetBoardsExcept(h.cc.DB(), nil)
+	if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+		t.Fatal(err)
+	}
+	settled(t, h, sub)
+	if got := f.made(); len(got) != 1 {
+		t.Fatalf("deletes after second replay = %+v, want still 1", got)
+	}
+}
+
+func TestALegacyWithdrawnMarkerLeavesACardOwedAndADeletedMarkerSettlesIt(t *testing.T) {
+	t.Run("legacy withdrawn marker stays owed", func(t *testing.T) {
+		h := newHarness(t)
+		sub := postSynced(t, h, syncedCardJSON)
+		removeSeq, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockRemoved,
+			Payload: blockRemovedPayload("step-3:merge", slackPermalink, "superseded", "", Writer{}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyMd := "Withdrawn on [Slack](" + slackPermalink + "): superseded"
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
+			Payload: mustJSON(map[string]any{"id": "r1", "blockId": "step-3:merge", "md": legacyMd, "withdrew": removeSeq}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		want := deleteCall{"step-3:merge", slackPermalink}
+		if got := f.made(); !slices.Equal(got, []deleteCall{want}) {
+			t.Fatalf("deletes = %+v, want only %+v", got, want)
+		}
+		wantReplies := []string{legacyMd, deletedFromSlackPrefix + "superseded"}
+		if got := deletedReplies(t, h, sub); !slices.Equal(got, wantReplies) {
+			t.Fatalf("withdrew replies = %q, want %q", got, wantReplies)
+		}
+
+		forgetBoardsExcept(h.cc.DB(), nil)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("deletes after second replay = %+v, want still 1", got)
+		}
+	})
+
+	t.Run("deleted marker settles it", func(t *testing.T) {
+		h := newHarness(t)
+		sub := postSynced(t, h, syncedCardJSON)
+		removeSeq, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockRemoved,
+			Payload: blockRemovedPayload("step-3:merge", slackPermalink, "superseded", "", Writer{}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		deletedMd := deletedFromSlackPrefix + "superseded"
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
+			Payload: mustJSON(map[string]any{"id": "r1", "blockId": "step-3:merge", "md": deletedMd, "withdrew": removeSeq}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("deletes = %+v, want none when a Deleted from Slack marker already exists", got)
+		}
+		if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{deletedMd}) {
+			t.Fatalf("withdrew replies = %q, want only %q", got, deletedMd)
+		}
+	})
+}
+
+func TestADroppedOrWithdrawnURLStillHeldByAnOpenCardIsNotDeleted(t *testing.T) {
+	openWithSlack := strings.ReplaceAll(syncedCardJSON, "step-3:merge", "step-4:release")
+	openWithReplaces := strings.ReplaceAll(strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, `"replaces":"`+slackPermalink+`",`, 1), "step-3:merge", "step-4:release")
+
+	for _, holder := range []struct {
+		name string
+		card string
+	}{
+		{"open card slack", openWithSlack},
+		{"open card replaces", openWithReplaces},
+	} {
+		t.Run("legacy drop held by "+holder.name, func(t *testing.T) {
+			h := newHarness(t)
+			sub := postSynced(t, h, syncedCardJSON)
+			replacement := json.RawMessage(`{"version":1,"title":"Board","blocks":[` + holder.card + `]}`)
+			if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+				SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
+				Payload: docReplacedPayload(replacement, 2, nil, nil, Writer{}),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			forgetBoardsExcept(h.cc.DB(), nil)
+
+			f := &fakeDeleter{}
+			mirrorTo(t, h, f)
+			if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+				t.Fatal(err)
+			}
+			settled(t, h, sub)
+			if got := f.made(); len(got) != 0 {
+				t.Fatalf("deletes = %+v, want none while %s holds %q", got, holder.name, slackPermalink)
+			}
+			if got := deletedReplies(t, h, sub); len(got) != 0 {
+				t.Fatalf("deleted replies = %q, want none", got)
+			}
+		})
+
+		t.Run("legacy withdrawn held by "+holder.name, func(t *testing.T) {
+			h := newHarness(t)
+			sub := postSynced(t, h, syncedCardJSON)
+			removeSeq, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+				SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockRemoved,
+				Payload: blockRemovedPayload("step-3:merge", slackPermalink, "superseded", "", Writer{}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			legacyMd := "Withdrawn on [Slack](" + slackPermalink + "): superseded"
+			if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+				SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventReplyCreated,
+				Payload: mustJSON(map[string]any{"id": "r1", "blockId": "step-3:merge", "md": legacyMd, "withdrew": removeSeq}),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+				SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+				Payload: blockUpsertedPayload(json.RawMessage(holder.card), "", Writer{}),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			forgetBoardsExcept(h.cc.DB(), nil)
+
+			f := &fakeDeleter{}
+			mirrorTo(t, h, f)
+			if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+				t.Fatal(err)
+			}
+			settled(t, h, sub)
+			if got := f.made(); len(got) != 0 {
+				t.Fatalf("deletes = %+v, want none while %s holds %q", got, holder.name, slackPermalink)
+			}
+			if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{legacyMd}) {
+				t.Fatalf("withdrew replies = %q, want only %q", got, legacyMd)
+			}
+		})
+	}
+}
+
+func TestADroppedOpenCardNeverResolvedIsDeletedOnce(t *testing.T) {
+	startWithOpenCard := func(t *testing.T, h *harness) string {
+		t.Helper()
+		initial := `{"version":1,"title":"Board","blocks":[{"id":"note","type":"markdown","md":"context"}]}`
+		if r := handleStart(slackWindow(h, body{Doc: json.RawMessage(initial)}), doc.NoPacks, nilDisplay, noChannel); !r.OK {
+			t.Fatal(r.Error)
+		}
+		return postSynced(t, h, syncedCardJSON)
+	}
+
+	t.Run("dropped by legacy doc.replaced", func(t *testing.T) {
+		h := newHarness(t)
+		sub := startWithOpenCard(t, h)
+		replacement := json.RawMessage(`{"version":1,"title":"Board","blocks":[{"id":"note","type":"markdown","md":"next round"}]}`)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
+			Payload: docReplacedPayload(replacement, 2, nil, nil, Writer{}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		want := deleteCall{"step-3:merge", slackPermalink}
+		if got := f.made(); !slices.Equal(got, []deleteCall{want}) {
+			t.Fatalf("deletes = %+v, want only %+v", got, want)
+		}
+		if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{deletedFromSlackPrefix + defaultWithdrawReason}) {
+			t.Fatalf("deleted replies = %q, want one deletion", got)
+		}
+
+		forgetBoardsExcept(h.cc.DB(), nil)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("deletes after second replay = %+v, want still 1", got)
+		}
+	})
+
+	t.Run("removed without slack field", func(t *testing.T) {
+		h := newHarness(t)
+		sub := startWithOpenCard(t, h)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockRemoved,
+			Payload: blockRemovedPayload("step-3:merge", "", "", "", Writer{}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		want := deleteCall{"step-3:merge", slackPermalink}
+		if got := f.made(); !slices.Equal(got, []deleteCall{want}) {
+			t.Fatalf("deletes = %+v, want only %+v", got, want)
+		}
+		if got := deletedReplies(t, h, sub); !slices.Equal(got, []string{deletedFromSlackPrefix + defaultWithdrawReason}) {
+			t.Fatalf("deleted replies = %q, want one deletion", got)
+		}
+
+		forgetBoardsExcept(h.cc.DB(), nil)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("deletes after second replay = %+v, want still 1", got)
+		}
+	})
 }

@@ -38,6 +38,7 @@ type reducedBoard struct {
 	retired   map[string]bool
 	owed      map[owedCard]withdrawal
 	withdrawn map[string]bool
+	seen      map[string]owedCard
 	settling  bool
 	retry     bool
 	snapshot  encoded
@@ -115,17 +116,17 @@ func (b *reducedBoard) applyNew(ctx context.Context, db *sql.DB, subID string) (
 		return nil, err
 	}
 	if b.seq == 0 {
-		b.st, b.retired, b.owed, b.withdrawn, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, map[string]bool{}, 0, 0
+		b.st, b.retired, b.owed, b.withdrawn, b.seen, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, map[string]bool{}, map[string]owedCard{}, 0, 0
 	}
 	if err := b.st.ApplyRetiring(events, b.retired); err != nil {
 		b.seq = 0
 		return nil, err
 	}
-	if err := trackWithdrawals(events, b.owed, b.withdrawn); err != nil {
+	if err := trackWithdrawals(events, b.owed, b.withdrawn, b.seen); err != nil {
 		b.seq = 0
 		return nil, err
 	}
-	reconcileOwed(&b.st, b.owed, b.withdrawn)
+	reconcileOwed(&b.st, b.owed, b.withdrawn, b.seen)
 	for _, ev := range events {
 		if ev.Type == EventDocReplaced {
 			b.revision++
