@@ -35,7 +35,7 @@ func slackWindow(h *harness, b body) ccd.HandlerCtx {
 
 func syncedCardOf(t *testing.T, st state.State, id string) *doc.Card {
 	t.Helper()
-	card, _, err := syncedCard(st.Doc, id)
+	card, _, err := syncedCard(st.Doc, id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

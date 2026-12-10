@@ -229,7 +229,7 @@ func handleSlackAnswer(hc ccd.HandlerCtx) ccd.Reply {
 			return okReply(result{})
 		}
 	}
-	card, q, err := syncedCard(st.Doc, a.Waits)
+	card, q, err := syncedCard(st.Doc, a.Waits, board.withdrawn)
 	if err != nil {
 		return errReply(err.Error())
 	}
@@ -300,7 +300,7 @@ func settleDecidedGroup(ctx context.Context, db *sql.DB, appendFn ccd.AppendFunc
 	case *doc.Triage:
 		loc, _ := doc.Locate(board.st.Doc, top)
 		card, ok := loc.Block.(*doc.Card)
-		if !ok || card.Slack == nil || card.Status == slackcards.Resolved {
+		if !ok || mirroredCopy(card, board.withdrawn) == "" || card.Status == slackcards.Resolved {
 			return nil
 		}
 		if q, ok := slackcards.Question(card); !ok || q.BlockID() != blk.ID || !triageSettled(blk, board.st.Interactions.Triage[blk.ID]) {
@@ -347,13 +347,13 @@ func tappedRow(d *doc.Doc, tap slackcards.Decided) (block, row, head, verdict st
 	return block, row, head, verdict, nil
 }
 
-func syncedCard(d *doc.Doc, id string) (*doc.Card, doc.Block, error) {
+func syncedCard(d *doc.Doc, id string, withdrawn map[string]bool) (*doc.Card, doc.Block, error) {
 	loc, ok := doc.Locate(d, id)
 	if !ok || loc.Kind != doc.TopLevel {
 		return nil, nil, fmt.Errorf("no card %q on this board", id)
 	}
 	card, ok := loc.Block.(*doc.Card)
-	if !ok || card.Slack == nil {
+	if !ok || mirroredCopy(card, withdrawn) == "" {
 		return nil, nil, fmt.Errorf("block %q is not a card synced with Slack", id)
 	}
 	q, ok := slackcards.Question(card)
@@ -406,7 +406,7 @@ func recordAnswer(ctx context.Context, appendFn ccd.AppendFunc, subID string, ca
 const slackAnswerLane = "slack-answer"
 
 func settleCard(ctx context.Context, appendFn ccd.AppendFunc, subID string, card *doc.Card, note string) error {
-	slackURL := mirroredCopy(card)
+	slackURL := mirroredCopy(card, nil)
 	resolved := *card
 	resolved.Status = slackcards.Resolved
 	resolved.Slack = nil
@@ -442,7 +442,7 @@ func answersQuestion(it *interaction) bool {
 	return false
 }
 
-func slackQuestion(st *state.State, it *interaction) (*doc.Card, doc.Block) {
+func slackQuestion(st *state.State, it *interaction, withdrawn map[string]bool) (*doc.Card, doc.Block) {
 	if !answersQuestion(it) {
 		return nil, nil
 	}
@@ -450,7 +450,7 @@ func slackQuestion(st *state.State, it *interaction) (*doc.Card, doc.Block) {
 	if !ok || loc.Kind != doc.CardChild {
 		return nil, nil
 	}
-	card, q, err := syncedCard(st.Doc, loc.TopID)
+	card, q, err := syncedCard(st.Doc, loc.TopID, withdrawn)
 	if err != nil || q.BlockID() != it.BlockID {
 		return nil, nil
 	}
@@ -477,7 +477,7 @@ func (rs *restServer) answerOnSlack(ctx context.Context, board *reducedBoard, su
 		return lerr
 	}
 	defer board.mu.Unlock()
-	current, currentQ, lerr := syncedCard(board.st.Doc, card.ID)
+	current, currentQ, lerr := syncedCard(board.st.Doc, card.ID, board.withdrawn)
 	if lerr != nil || current.Status == slackcards.Resolved || current.Slack.URL != card.Slack.URL {
 		return nil
 	}
@@ -521,7 +521,7 @@ func (rs *restServer) redrawGroupCards(ctx context.Context, subID string, it *in
 	if tr, ok := b.(*doc.Triage); ok {
 		loc, _ := doc.Locate(board.st.Doc, top)
 		card, ok := loc.Block.(*doc.Card)
-		if !ok || card.Slack == nil {
+		if !ok || mirroredCopy(card, board.withdrawn) == "" || card.Status == slackcards.Resolved {
 			board.mu.Unlock()
 			return nil
 		}
@@ -566,7 +566,7 @@ func (rs *restServer) settleTriageCard(ctx context.Context, subID, cardID, triag
 		return nil
 	}
 	card, ok := loc.Block.(*doc.Card)
-	if !ok || card.Slack == nil || card.Status == slackcards.Resolved {
+	if !ok || mirroredCopy(card, board.withdrawn) == "" || card.Status == slackcards.Resolved {
 		return nil
 	}
 	q, ok := slackcards.Question(card)

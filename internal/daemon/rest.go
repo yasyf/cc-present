@@ -288,7 +288,7 @@ func (rs *restServer) recordInteraction(ctx context.Context, board *reducedBoard
 	if err != nil {
 		return 0, nil, nil, http.StatusBadRequest, err
 	}
-	card, q := slackQuestion(st, &req.Interaction)
+	card, q := slackQuestion(st, &req.Interaction, board.withdrawn)
 	if card != nil && card.Status == slackcards.Resolved {
 		card, q = nil, nil
 	}

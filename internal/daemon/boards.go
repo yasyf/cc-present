@@ -37,6 +37,7 @@ type reducedBoard struct {
 	st        state.State
 	retired   map[string]bool
 	owed      map[owedCard]withdrawal
+	withdrawn map[string]bool
 	settling  bool
 	snapshot  encoded
 	rounds    encoded
@@ -80,7 +81,7 @@ func (b *reducedBoard) settleOwed(ctx context.Context, db *sql.DB, id string) {
 		return
 	}
 	b.settling = true
-	go m.(*slackMirror).settle(context.WithoutCancel(ctx), db, id, maps.Clone(b.owed))
+	go m.(*slackMirror).settle(context.WithoutCancel(ctx), db, id, b, maps.Clone(b.owed))
 }
 
 func forgetBoardsExcept(db *sql.DB, open []string) {
@@ -98,25 +99,26 @@ func (b *reducedBoard) catchUp(ctx context.Context, db *sql.DB, subID string) er
 		return err
 	}
 	if b.seq == 0 {
-		b.st, b.retired, b.owed, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, 0, 0
+		b.st, b.retired, b.owed, b.withdrawn, b.revision, b.events = state.New(), map[string]bool{}, map[owedCard]withdrawal{}, map[string]bool{}, 0, 0
 	}
 	if err := b.st.ApplyRetiring(events, b.retired); err != nil {
 		b.seq = 0
 		return err
 	}
-	if err := trackWithdrawals(events, b.owed); err != nil {
+	if err := trackWithdrawals(events, b.owed, b.withdrawn); err != nil {
 		b.seq = 0
 		return err
 	}
-	if len(events) > 0 {
-		b.settleOwed(ctx, db, subID)
-	}
+	reconcileOwed(&b.st, b.owed, b.withdrawn)
 	for _, ev := range events {
 		if ev.Type == EventDocReplaced {
 			b.revision++
 		}
 		b.events++
 		b.seq = ev.Seq
+	}
+	if len(events) > 0 {
+		b.settleOwed(ctx, db, subID)
 	}
 	return nil
 }

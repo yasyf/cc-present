@@ -262,6 +262,11 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	}
 	defer board.mu.Unlock()
 	st := &board.st
+	if stripWithdrawnSlack(d.Blocks, board.withdrawn) {
+		if raw, err = json.Marshal(d); err != nil {
+			return nil, 0, err
+		}
+	}
 	if err := claimThreads(hc.Ctx, hc.DB, subID, st.Doc, d.Blocks); err != nil {
 		return nil, 0, err
 	}
@@ -269,12 +274,12 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	if err != nil {
 		return nil, 0, err
 	}
-	gate.touching = board.touching
+	gate.touching, gate.withdrawn = board.touching, board.withdrawn
 	raw, warnings, err := gate.admitDoc(d, raw)
 	if err != nil {
 		return nil, 0, err
 	}
-	retained := retainedTopIDs(st, d)
+	retained := retainedTopIDs(st, d, board.withdrawn)
 	if err := w.admitDoc(st, board.seq, d, retained); err != nil {
 		return nil, 0, err
 	}
@@ -284,7 +289,7 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d), w),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d, board.withdrawn), w),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -317,7 +322,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	}
 	defer board.mu.Unlock()
 	st := &board.st
-	if doc.KeepSlack(st.Doc, d.Blocks) {
+	if keepLiveSlack(st.Doc, d.Blocks, board.withdrawn) {
 		if b.Doc, err = json.Marshal(d); err != nil {
 			return errReply(err.Error())
 		}
@@ -329,7 +334,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	if err != nil {
 		return errReply(err.Error())
 	}
-	gate.touching = board.touching
+	gate.touching, gate.withdrawn = board.touching, board.withdrawn
 	raw, warnings, err := gate.admitDoc(d, b.Doc)
 	if err != nil {
 		return errReply(err.Error())
@@ -337,7 +342,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	if err := roundGuard(st, intent, "push", newTopIDs(st, d)); err != nil {
 		return errReply(err.Error())
 	}
-	retained := retainedTopIDs(st, d)
+	retained := retainedTopIDs(st, d, board.withdrawn)
 	if err := b.admitDoc(st, board.seq, d, retained); err != nil {
 		return errReply(err.Error())
 	}
@@ -357,7 +362,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d), b.Writer),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st.Doc, d, board.withdrawn), b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -402,7 +407,7 @@ func handleUpsertBlock(hc ccd.HandlerCtx, pt doc.PackTypes) ccd.Reply {
 	if onBoard && shown.Visual() {
 		return errReply(pointingError(blk.BlockID(), shown).Error())
 	}
-	if doc.KeepSlack(st.Doc, []doc.Block{blk}) {
+	if keepLiveSlack(st.Doc, []doc.Block{blk}, board.withdrawn) {
 		if b.Block, err = json.Marshal(blk); err != nil {
 			return errReply(err.Error())
 		}
@@ -414,7 +419,7 @@ func handleUpsertBlock(hc ccd.HandlerCtx, pt doc.PackTypes) ccd.Reply {
 	if err != nil {
 		return errReply(err.Error())
 	}
-	gate.touching = board.touching
+	gate.touching, gate.withdrawn = board.touching, board.withdrawn
 	if reply, reworded := redrawRemoved(hc, sub.ID, board, gate, b, blk); reworded {
 		return reply
 	}
@@ -546,7 +551,7 @@ func handleRemoveBlock(hc ccd.HandlerCtx) ccd.Reply {
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventBlockRemoved,
-		Payload: blockRemovedPayload(b.ID, mirroredCopy(loc.Block), b.Reason, b.ReplacedBy, b.Writer),
+		Payload: blockRemovedPayload(b.ID, mirroredCopy(loc.Block, board.withdrawn), b.Reason, b.ReplacedBy, b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -657,7 +662,7 @@ func handleReply(hc ccd.HandlerCtx) ccd.Reply {
 	}
 	var res result
 	prior := st.Interactions.Replies[b.BlockID]
-	if card, _, err := syncedCard(st.Doc, top); err == nil && (len(prior) == 0 || prior[len(prior)-1].Md != b.Md) {
+	if card, _, err := syncedCard(st.Doc, top, board.withdrawn); err == nil && (len(prior) == 0 || prior[len(prior)-1].Md != b.Md) {
 		res.Waits = card.ID
 	}
 	return okReply(res)
