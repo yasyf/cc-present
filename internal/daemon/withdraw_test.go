@@ -1039,3 +1039,345 @@ func TestAHungWithdrawalTimesOutAndRetriesOnTheBoardsNextEvent(t *testing.T) {
 		t.Fatalf("withdrawn replies = %q, want one after retry", got)
 	}
 }
+
+func TestResolvingAnOpenCardViaUpdateBlockWithdrawsItsSlackCardOnce(t *testing.T) {
+	resolvedCard := strings.Replace(syncedCardJSON, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+	resolvedWithoutSlack := strings.Replace(resolvedCard, `"slack":{"url":"`+slackPermalink+`"},`, "", 1)
+
+	t.Run("explicit reason and omitted slack keeps binding and pays once across restart", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedWithoutSlack), Reason: "no longer needed"}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+
+		want := withdrawCall{"step-3:merge", slackPermalink, "no longer needed", slackPermalink}
+		if got := f.made(); !slices.Equal(got, []withdrawCall{want}) {
+			t.Fatalf("withdrawals = %+v, want %+v", got, want)
+		}
+		wantMd := "Withdrawn on [Slack](" + slackPermalink + "): no longer needed"
+		if got := withdrawnReplies(t, h, sub); !slices.Equal(got, []string{wantMd}) {
+			t.Fatalf("withdrawn replies = %q, want %q", got, wantMd)
+		}
+
+		st := reduceSubject(t, h, sub)
+		card := cardOf(t, st, "step-3:merge")
+		if card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+			t.Fatalf("card = %+v, want resolved keeping %q", card, slackPermalink)
+		}
+
+		all, err := h.cc.EventsSince(context.Background(), sub, 0, "")
+		if err != nil {
+			t.Fatalf("EventsSince: %v", err)
+		}
+		for _, ev := range all {
+			if ev.Origin != ccevent.OriginAgent {
+				t.Fatalf("event %d (%s) origin = %q, want %q", ev.Seq, ev.Type, ev.Origin, ccevent.OriginAgent)
+			}
+		}
+
+		forgetBoardsExcept(h.cc.DB(), nil)
+		board, err := caughtUp(context.Background(), h.cc.DB(), sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		board.mu.Unlock()
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("withdrawals after restart = %+v, want one", got)
+		}
+
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard), Reason: "again"}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		if r := handleRemoveBlock(slackWindow(h, body{ID: "step-3:merge", Reason: "cleanup"})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("withdrawals after follow-up upsert and remove = %+v, want one", got)
+		}
+	})
+
+	t.Run("default reason when omitted", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard)}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+
+		want := withdrawCall{"step-3:merge", slackPermalink, defaultResolvedReason, slackPermalink}
+		if got := f.made(); !slices.Equal(got, []withdrawCall{want}) {
+			t.Fatalf("withdrawals = %+v, want %+v", got, want)
+		}
+		wantMd := "Withdrawn on [Slack](" + slackPermalink + "): " + defaultResolvedReason
+		if got := withdrawnReplies(t, h, sub); !slices.Equal(got, []string{wantMd}) {
+			t.Fatalf("withdrawn replies = %q, want %q", got, wantMd)
+		}
+	})
+}
+
+func TestResolvingAnOpenCardViaPushWithdrawsItsSlackCardOnce(t *testing.T) {
+	resolvedCard := strings.Replace(syncedCardJSON, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+
+	t.Run("default reason keeps card resolved on board and pays once across restart", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		pushed := `{"version":1,"title":"Board","blocks":[` + resolvedCard + `]}`
+		if r := handlePush(slackWindow(h, body{Doc: json.RawMessage(pushed), Round: "current"}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+
+		want := withdrawCall{"step-3:merge", slackPermalink, defaultResolvedReason, slackPermalink}
+		if got := f.made(); !slices.Equal(got, []withdrawCall{want}) {
+			t.Fatalf("withdrawals = %+v, want %+v", got, want)
+		}
+		wantMd := "Withdrawn on [Slack](" + slackPermalink + "): " + defaultResolvedReason
+		if got := withdrawnReplies(t, h, sub); !slices.Equal(got, []string{wantMd}) {
+			t.Fatalf("withdrawn replies = %q, want %q", got, wantMd)
+		}
+		card := cardOf(t, reduceSubject(t, h, sub), "step-3:merge")
+		if card.Status != slackcards.Resolved || card.Slack == nil || card.Slack.URL != slackPermalink {
+			t.Fatalf("card = %+v, want resolved keeping %q", card, slackPermalink)
+		}
+
+		forgetBoardsExcept(h.cc.DB(), nil)
+		board, err := caughtUp(context.Background(), h.cc.DB(), sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		board.mu.Unlock()
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("withdrawals after restart = %+v, want one", got)
+		}
+
+		dropped := `{"version":1,"title":"Board","blocks":[{"id":"note","type":"markdown","md":"context"}]}`
+		if r := handlePush(slackWindow(h, body{Doc: json.RawMessage(dropped), Round: "current"}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("withdrawals after dropping resolved card = %+v, want one", got)
+		}
+	})
+
+	t.Run("explicit reason applies to resolved and dropped cards in one push", func(t *testing.T) {
+		const secondPermalink = "https://example.slack.com/archives/D1/p1800000002000200"
+		secondCard := strings.Replace(strings.ReplaceAll(syncedCardJSON, "step-3:merge", "step-4:release"), slackPermalink, secondPermalink, 1)
+
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+		postSynced(t, h, secondCard)
+
+		pushed := `{"version":1,"title":"Board","blocks":[` + resolvedCard + `]}`
+		if r := handlePush(slackWindow(h, body{Doc: json.RawMessage(pushed), Round: "current", Reason: "lane cancelled"}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+
+		want := []withdrawCall{
+			{"step-3:merge", slackPermalink, "lane cancelled", slackPermalink},
+			{"step-4:release", secondPermalink, "lane cancelled", secondPermalink},
+		}
+		if got := f.made(); !slices.Equal(got, want) {
+			t.Fatalf("withdrawals = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestResolvingAnAnsweredCardNeverWithdraws(t *testing.T) {
+	resolvedCard := strings.Replace(syncedCardJSON, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+
+	t.Run("answered in Slack then updated resolved", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		answer := `{"waits":"step-3:merge","label":"Hold","at":"2026-10-23T17:21:00Z","permalink":"` + slackPermalink + `"}`
+		if r := handleSlackAnswer(slackWindow(h, body{Answer: json.RawMessage(answer)})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard), Reopen: []string{"step-3:merge"}, Reason: "cleanup"}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("withdrawals = %+v, want none", got)
+		}
+	})
+
+	t.Run("answered on board while still open then resolved by agent", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginHuman, Type: EventChoiceSelected,
+			Payload: mustJSON(map[string]any{"blockId": "step-3:merge-answer", "optionIds": []string{"answer-1"}}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard), Reopen: []string{"step-3:merge"}, Reason: "cleanup"}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		pushed := `{"version":1,"title":"Board","blocks":[` + resolvedCard + `]}`
+		if r := handlePush(slackWindow(h, body{Doc: json.RawMessage(pushed), Reopen: []string{"step-3:merge"}, Round: "current", Reason: "cleanup"}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("withdrawals = %+v, want none", got)
+		}
+	})
+}
+
+func TestFailedResolvedWithdrawalRetriesAndReconciles(t *testing.T) {
+	resolvedCard := strings.Replace(syncedCardJSON, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+
+	t.Run("failed withdrawal retries on next event and pays once", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{fail: 1}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard), Reason: "done elsewhere"}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := withdrawnReplies(t, h, sub); len(got) != 0 {
+			t.Fatalf("withdrawn replies after failure = %q, want none", got)
+		}
+
+		if r := handleRound(slackWindow(h, body{Title: "next"})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		want := withdrawCall{"step-3:merge", slackPermalink, "done elsewhere", slackPermalink}
+		if got := f.made(); len(got) != 2 || got[1] != want {
+			t.Fatalf("withdrawals = %+v, want retry of %+v", got, want)
+		}
+		if got := withdrawnReplies(t, h, sub); len(got) != 1 {
+			t.Fatalf("withdrawn replies = %q, want one", got)
+		}
+	})
+
+	t.Run("reopening card before retry drops owed withdrawal", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{fail: 1}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard), Reason: "done elsewhere"}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(syncedCardJSON)}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("withdrawals after reopen = %+v, want no retry", got)
+		}
+	})
+
+	t.Run("human answering before retry drops owed withdrawal", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{fail: 1}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(resolvedCard), Reason: "done elsewhere"}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginHuman, Type: EventChoiceSelected,
+			Payload: mustJSON(map[string]any{"blockId": "step-3:merge-answer", "optionIds": []string{"answer-2"}}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if r := handleRound(slackWindow(h, body{Title: "next"})); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 1 {
+			t.Fatalf("withdrawals after human answer = %+v, want no retry", got)
+		}
+	})
+}
+
+func TestResolvingANonQuestionOrRedraftedCardNeverWithdraws(t *testing.T) {
+	t.Run("redrafted status owes nothing", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		sub := postSynced(t, h, syncedCardJSON)
+
+		redrafted := strings.Replace(syncedCardJSON, `"type":"card",`, `"type":"card","status":"redrafted",`, 1)
+		if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(redrafted)}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("withdrawals = %+v, want none", got)
+		}
+	})
+
+	t.Run("unsynced card owes nothing", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		unsynced := strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, "", 1)
+		start := handleStart(h.hc(body{Doc: json.RawMessage(`{"version":1,"title":"Board","blocks":[` + unsynced + `]}`)}), doc.NoPacks, nilDisplay, noChannel)
+		if !start.OK {
+			t.Fatal(start.Error)
+		}
+
+		resolved := strings.Replace(unsynced, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+		if r := handleUpsertBlock(h.hc(body{Block: json.RawMessage(resolved)}), doc.NoPacks); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, start.SubjectID)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("withdrawals = %+v, want none", got)
+		}
+	})
+
+	t.Run("triage card owes nothing", func(t *testing.T) {
+		h := newHarness(t)
+		f := &fakeWithdrawer{}
+		mirrorTo(t, h, f)
+		start := handleStart(h.hc(body{Doc: json.RawMessage(triageCardDoc)}), doc.NoPacks, nilDisplay, noChannel)
+		if !start.OK {
+			t.Fatal(start.Error)
+		}
+
+		resolvedTriage := strings.Replace(triageCardDoc, `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+		if r := handlePush(h.hc(body{Doc: json.RawMessage(resolvedTriage), Round: "current"}), doc.NoPacks, nilDisplay); !r.OK {
+			t.Fatal(r.Error)
+		}
+		settled(t, h, start.SubjectID)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("withdrawals = %+v, want none", got)
+		}
+	})
+}

@@ -430,7 +430,7 @@ func TestBuildServerWithholdsSlackMirrorsEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	cl := startTestDaemon(ctx, t)
 	triageBoard := strings.Replace(triageCardDoc, slackPermalink, "https://example.slack.com/archives/D1/p1800000002000200", 1)
-	start, err := cl.Start(ctx, "s1", "/repo", 0, Writer{}, StartResume, false, nil, Reask{}, "", json.RawMessage(triageBoard))
+	start, err := cl.Start(ctx, "s1", "/repo", 0, Writer{}, StartResume, false, nil, Reask{}, "", "", json.RawMessage(triageBoard))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}

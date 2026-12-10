@@ -216,7 +216,7 @@ func handleStart(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc, chann
 	var warnings []string
 	var seq int64
 	if d != nil {
-		if warnings, seq, err = appendSeedDoc(hc, sub.ID, b.Doc, d, seedWriter, b.Reopen, b.Reask); err != nil {
+		if warnings, seq, err = appendSeedDoc(hc, sub.ID, b.Doc, d, seedWriter, b.Reopen, b.Reask, b.Reason); err != nil {
 			return errReply(err.Error())
 		}
 	}
@@ -255,7 +255,7 @@ func displayPage(d *doc.Doc) bool {
 // top-level block to a round the human has engaged, an unspecified round intent
 // is rejected; --round new closes the dirty round into history and opens the
 // next before the replacement lands.
-func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.Doc, w Writer, reopen []string, reask Reask) ([]string, int64, error) {
+func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.Doc, w Writer, reopen []string, reask Reask, reason string) ([]string, int64, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	board, err := caughtUp(hc.Ctx, hc.DB, subID)
@@ -291,7 +291,7 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: subID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st, d, board.withdrawn), w),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st, d, board.withdrawn, reason), w),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -364,7 +364,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
-		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st, d, board.withdrawn), b.Writer),
+		Payload: docReplacedPayload(raw, rev, retained, droppedCards(st, d, board.withdrawn, b.Reason), b.Writer),
 	})
 	if err != nil {
 		return errReply(err.Error())
@@ -485,11 +485,20 @@ func handleUpsertBlock(hc ccd.HandlerCtx, pt doc.PackTypes) ccd.Reply {
 		}
 		return okReply(result{Round: round, Rev: seq, Warnings: warnings, Reworded: blockJSON})
 	}
+	payload := blockUpsertedPayload(blockJSON, b.After, w)
+	if onBoard && shown.Kind == doc.TopLevel {
+		if withdraw := resolvedWithdrawal(st, shown.Block, blk, board.withdrawn, b.Reason); withdraw != nil {
+			payload = blockResolvedPayload(blockJSON, b.After, *withdraw, w)
+		}
+	}
 	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
 		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
-		Payload: blockUpsertedPayload(blockJSON, b.After, w),
+		Payload: payload,
 	})
 	if err != nil {
+		return errReply(err.Error())
+	}
+	if err := board.catchUp(hc.Ctx, hc.DB, sub.ID); err != nil {
 		return errReply(err.Error())
 	}
 	return okReply(result{Round: round, Rev: seq, Warnings: warnings})
@@ -952,6 +961,15 @@ func blockUpsertedPayload(rawBlock json.RawMessage, after string, w Writer) json
 		After string          `json:"after,omitempty"`
 		writtenBy
 	}{rawBlock, after, by(w)})
+}
+
+func blockResolvedPayload(rawBlock json.RawMessage, after string, withdraw droppedCard, w Writer) json.RawMessage {
+	return mustJSON(struct {
+		Block    json.RawMessage `json:"block"`
+		After    string          `json:"after,omitempty"`
+		Withdraw droppedCard     `json:"withdraw"`
+		writtenBy
+	}{rawBlock, after, withdraw, by(w)})
 }
 
 func blockRemovedPayload(id, slack, reason, replacedBy string, w Writer) json.RawMessage {

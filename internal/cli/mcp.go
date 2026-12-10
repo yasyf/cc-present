@@ -361,7 +361,7 @@ func (m *mcpRuntime) toolStart(ctx context.Context, args json.RawMessage, _ func
 			return fmt.Sprintf("present_start: %v", err), true
 		}
 	}
-	res, err := cl.Start(ctx, sess, scope, pid, ccdaemon.Writer{Lane: defaultLane()}, startMode(in.New, in.Replace), in.Session != "" && in.Session != m.defaultSess, in.Reopen, ccdaemon.Reask{}, in.Title, docJSON)
+	res, err := cl.Start(ctx, sess, scope, pid, ccdaemon.Writer{Lane: defaultLane()}, startMode(in.New, in.Replace), in.Session != "" && in.Session != m.defaultSess, in.Reopen, ccdaemon.Reask{}, "", in.Title, docJSON)
 	if err != nil {
 		return fmt.Sprintf("present_start: %v", err), true
 	}
@@ -431,7 +431,7 @@ func (m *mcpRuntime) toolPush(ctx context.Context, args json.RawMessage, _ func(
 	if err != nil {
 		return fmt.Sprintf("present_push: %v", err), true
 	}
-	res, err := cl.Push(ctx, sess, scope, pid, ccdaemon.Writer{Lane: defaultLane()}, docJSON, in.Reopen, ccdaemon.Reask{}, in.Round, in.RoundTitle)
+	res, err := cl.Push(ctx, sess, scope, pid, ccdaemon.Writer{Lane: defaultLane()}, docJSON, in.Reopen, ccdaemon.Reask{}, "", in.Round, in.RoundTitle)
 	if err != nil {
 		return fmt.Sprintf("present_push: %v", err), true
 	}
@@ -507,7 +507,7 @@ func (m *mcpRuntime) toolUpdateBlock(ctx context.Context, args json.RawMessage, 
 	if err != nil {
 		return fmt.Sprintf("present_update_block: %v", err), true
 	}
-	res, err := cl.UpsertBlock(ctx, sess, scope, pid, ccdaemon.Writer{Lane: defaultLane()}, blockJSON, in.Reopen, ccdaemon.Reask{}, in.After, in.Round, in.RoundTitle)
+	res, err := cl.UpsertBlock(ctx, sess, scope, pid, ccdaemon.Writer{Lane: defaultLane()}, blockJSON, in.Reopen, ccdaemon.Reask{}, "", in.After, in.Round, in.RoundTitle)
 	if err != nil {
 		return fmt.Sprintf("present_update_block: %v", err), true
 	}

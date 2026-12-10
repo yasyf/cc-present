@@ -438,6 +438,18 @@ func TestFilterBlockThenStripDocsNarrowsHistory(t *testing.T) {
 	}
 }
 
+func TestSplitReasonRoutesBetweenWithdrawalAndReask(t *testing.T) {
+	var reask ccdaemon.Reask
+	if got := splitReason(&reask, "superseded"); got != "superseded" || reask.Reason != "" {
+		t.Fatalf("without owner-reask: withdraw=%q reask.Reason=%q, want superseded and empty", got, reask.Reason)
+	}
+
+	reask = ccdaemon.Reask{PRs: []string{"42"}}
+	if got := splitReason(&reask, "owner asked again"); got != "" || reask.Reason != "owner asked again" {
+		t.Fatalf("with owner-reask: withdraw=%q reask.Reason=%q, want empty and owner asked again", got, reask.Reason)
+	}
+}
+
 func mustDoc(t *testing.T, s string) *doc.Doc {
 	t.Helper()
 	var d doc.Doc
