@@ -1054,15 +1054,23 @@ the session once — a Slack tap through `cc-slack`'s `slack.action`, a board
 answer through `cc-present`'s human interaction event:
 
 - **Answered on the board.** For an open synced card, the daemon calls
-  `cc-slack card-answer` with the label, `--other` for a written-in answer, and
-  `--via` the board URL before appending. If the board answer won, the
-  selection lands as a human event (pushed once to the session) and the card
-  resolves (`agent` origin). If Slack had already been answered, the losing
-  board pick is not appended: Slack's winning answer lands as a human-origin
-  Slack-mirrored event (`"source": "slack"`), the card resolves (`agent`
-  origin), and an `agent`-origin reply says the pick did not count. If cc-slack
-  fails, the board selection lands as a human event, the card stays open, and
-  an `agent`-origin reply carries the error.
+  `cc-slack card-answer` with the label, `--other` for a written-in answer,
+  `--via` the board URL, and `--board-session` with the board subject's session
+  id before appending. Passing `--board-session` lets `cc-slack` skip delivering
+  `slack.action` to the board's own session while still notifying any other
+  watching sessions (withdrawals through `cc-slack card-answer --withdrawn`
+  omit `--board-session`). If the board answer won, the selection lands as a
+  human event (pushed once to the session) and the card resolves (`agent`
+  origin). If Slack had already been answered, the losing board pick is not
+  appended: when the card is still open on the same Slack post, Slack's winning
+  answer lands as a human-origin Slack-mirrored event (`"source": "slack"`),
+  the card resolves (`agent` origin), and an `agent`-origin reply says the pick
+  did not count. If cc-slack fails, the board selection lands as a human event,
+  the card stays open, and an `agent`-origin reply carries the error. If the
+  card changed while `cc-slack card-answer` was in flight (unsynced, rebound to
+  another Slack URL, or resolved by something other than a lost Slack race), a
+  non-losing board pick still lands as a human event without overwriting the
+  card's new state or appending a stale Slack error reply.
 - **Answered in Slack.** The `slack-answer` op records Slack's answer as the
   question's selection (`human` origin with `"source": "slack"`), resolves the
   card (`agent` origin), and appends an `agent`-origin reply with a link to the
