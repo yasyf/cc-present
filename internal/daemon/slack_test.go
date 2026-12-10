@@ -1086,7 +1086,7 @@ func TestSlackUndoneReopensChoiceDecisionAndInputCards(t *testing.T) {
 			if len(added) != 3 {
 				t.Fatalf("undo appended %d events, want 3", len(added))
 			}
-			if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", added[0]) {
+			if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", ccevent.Event{Origin: added[0].Origin, Type: added[0].Type, Payload: added[0].Payload}) {
 				t.Errorf("undo clear event %s had origin %q payload %s, want human Slack mirror", added[0].Type, added[0].Origin, added[0].Payload)
 			}
 			for _, ev := range added[1:] {
@@ -1175,7 +1175,7 @@ func TestSlackUndoneReopensADeletedCardWithoutItsBinding(t *testing.T) {
 	if len(added) != 3 {
 		t.Fatalf("undo appended %d events, want 3", len(added))
 	}
-	if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", added[0]) {
+	if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", ccevent.Event{Origin: added[0].Origin, Type: added[0].Type, Payload: added[0].Payload}) {
 		t.Errorf("undo clear event %s had origin %q payload %s, want human Slack mirror", added[0].Type, added[0].Origin, added[0].Payload)
 	}
 	for _, ev := range added[1:] {
