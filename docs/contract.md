@@ -481,10 +481,10 @@ A key a stored payload carries beyond its row below is ignored.
 
 | Origin | Type | Payload | Reduction |
 |---|---|---|---|
-| agent | `doc.replaced` | `{doc, revision, retained?, redrawn?, dropped?}` | Replace the whole document. `dropped` lists `{id, slack}` for each open, unanswered top-level question card with a Slack card that the new document leaves out; the daemon closes each as withdrawn in place the way a `block.removed` with `slack` does, and the reducer ignores it. Interaction state survives. `revision` is transport metadata and is not part of the reduced state. `retained` lists the top-level ids the daemon found byte-identical (decoded, canonical JSON, children included) to the previous document, or every top-level id when an `update-block` gives an answered card new words alone: the reducer stamps every other top-level block into the current round, while retained ids keep their existing round assignment. `redrawn` names that answered card, and the daemon records the event as that card's write for `--rev` and ownership checks. An absent `retained` stamps every top-level block. One canonicalization edge: a pack block's nested field values compare whitespace-normalized but not key-order-normalized, so reordering keys inside a pack field's nested objects between pushes drops that block from `retained` and re-stamps it — the safe direction (a settled pack block re-enters the round; a changed one is never falsely retained). |
-| agent | `block.upserted` | `{block, after?}` | If a block with `block.id` exists — at top level or one level deep as a card child — replace it in place as a whole block, so nothing from the old block survives, and stamp the enclosing top-level block's round. Otherwise insert: after a top-level `after` at top level, after a card-child `after` inside that card, or append at top level when `after` is absent or unknown. The daemon edge rejects unknown and option-visual `after` ids. |
+| agent | `doc.replaced` | `{doc, revision, retained?, redrawn?, dropped?}` | Replace the whole document. `dropped` lists `{id, slack, reason?}` for each open, unanswered top-level question card with a Slack card that the new document leaves out or moves to `status: "resolved"`; the daemon closes each as withdrawn in place the way a `block.removed` with `slack` does (using `reason` or `"removed from the board"` when left out and `"resolved on the board"` when kept resolved), and the reducer ignores it. Interaction state survives. `revision` is transport metadata and is not part of the reduced state. `retained` lists the top-level ids the daemon found byte-identical (decoded, canonical JSON, children included) to the previous document, or every top-level id when an `update-block` gives an answered card new words alone: the reducer stamps every other top-level block into the current round, while retained ids keep their existing round assignment. `redrawn` names that answered card, and the daemon records the event as that card's write for `--rev` and ownership checks. An absent `retained` stamps every top-level block. One canonicalization edge: a pack block's nested field values compare whitespace-normalized but not key-order-normalized, so reordering keys inside a pack field's nested objects between pushes drops that block from `retained` and re-stamps it — the safe direction (a settled pack block re-enters the round; a changed one is never falsely retained). |
+| agent | `block.upserted` | `{block, after?, withdraw?}` | If a block with `block.id` exists — at top level or one level deep as a card child — replace it in place as a whole block, so nothing from the old block survives, and stamp the enclosing top-level block's round. Otherwise insert: after a top-level `after` at top level, after a card-child `after` inside that card, or append at top level when `after` is absent or unknown. The daemon edge rejects unknown and option-visual `after` ids. `withdraw` carries `{id, slack, reason?}` when the upsert moves an open, unanswered top-level question card with a Slack card to `status: "resolved"` while keeping it on the board; the daemon closes that Slack card in place with `cc-slack card-answer --withdrawn` (using `reason` or `"resolved on the board"`), records the withdrawal as a reply naming `reason`, and the reducer ignores it. |
 | agent | `block.removed` | `{id, slack?, reason?, replacedBy?, block?}` | Remove the top-level block with that id, or splice a card child from its card and restamp the card's round. An unknown id is a reducer no-op (the daemon edge rejects it). `slack` is the permalink of the removed card's open Slack card, `reason` the `remove-block --reason`, and `replacedBy` the `remove-block --replaced-by` permalink of the Slack message that replaces it; the daemon then closes that Slack card in place with `cc-slack card-answer --withdrawn` (or as replaced linking `replacedBy`), records the withdrawal as a reply naming `reason`, and the reducer ignores all three. `block` comes on an id already off the board, when an `update-block` gave that answered card new words alone. The reduced state does not change, since the card stays off the board in the round it left, and the daemon reads the new words back in `block show`, `outcomes --block` and the `removed` titles of `outcomes --no-doc`. |
-| agent | `reply.created` | `{id, blockId, md, re?, withdrew?}` | Append to the block's reply thread. `withdrew` is the seq of the `block.removed` whose Slack card the daemon closed, so a retry or a restart closes it once. `re` names the `feedback.created` id the reply answers, and the board renders the reply indented under that note; a reply posted without `re` gets the newest `feedback.created` on the block, or on a card's children, that no reply names yet, and renders under the block only when there is none. The thread renders under every block type, and the daemon rejects a reply whose `blockId` names no block in the current document — top level or a card child — or whose `re` names no note on the artifact, with an error. `outcomes` nests each anchored reply under its note as `interactions.feedback[blockId][i].replies`. |
+| agent | `reply.created` | `{id, blockId, md, re?, withdrew?}` | Append to the block's reply thread. `withdrew` is the seq of the `block.removed`, `block.upserted`, or `doc.replaced` whose Slack card the daemon closed, so a retry or a restart closes it once. `re` names the `feedback.created` id the reply answers, and the board renders the reply indented under that note; a reply posted without `re` gets the newest `feedback.created` on the block, or on a card's children, that no reply names yet, and renders under the block only when there is none. The thread renders under every block type, and the daemon rejects a reply whose `blockId` names no block in the current document — top level or a card child — or whose `re` names no note on the artifact, with an error. `outcomes` nests each anchored reply under its note as `interactions.feedback[blockId][i].replies`. |
 | agent | `round.started` | `{title?}` | When the round is dirty (a live top-level block is stamped with the current round), snapshot it into `rounds.history` without a `submittedRevision`, empty `interactions.viewed`, and advance `rounds.current` — every block in the closing round freezes; staying actionable means an explicit re-upsert into the new round. When clean, only the title changes — so a `round.started` right after a submit names the round the submit already opened. Either way the revising working set clears wholesale (see Live revision). Never bumps the revision, which counts `doc.replaced` events only. |
 | system | `present.closed` | `{summary?}` | Set closed. Terminal for the reduction: any event ordered after it is a no-op (see below). Recorded with a `system` origin, not `agent`, so it survives the agent-side `watch`/channel `exclude_origin=agent` filter — `watch` terminates on it. |
 | human | `decision.created` | `{blockId, verdict, note?, shown?}` | Last-write-wins per block. `verdict` is one of `approved`, `rejected`, `cleared`; `cleared` removes the decision, returning the block to undecided. `shown` is the enclosing card's words on one line, stamped as on `choice.selected`. |
@@ -1049,21 +1049,36 @@ has none open, and sends it the same way. cc-slack runs the hidden
 hold yet, `cc-present slack-sync answered` when the card is answered in
 Slack, and `cc-present slack-sync undone` when an answer is undone in Slack.
 
-The first answer wins. cc-slack judges the race, so the asking session gets
-exactly one `slack.action` capture whichever surface answered:
+The first answer wins. cc-slack judges the race, and each human action reaches
+the session once — a Slack tap through `cc-slack`'s `slack.action`, a board
+answer through `cc-present`'s human interaction event:
 
-- **Answered on the board.** The `choice.selected` lands as a human event, and
-  the daemon runs `cc-slack card-answer` with the label, `--other` for a
-  written-in answer, and `--via` the board URL. If that answer won, the card
-  resolves. If Slack had already been answered, the board selection becomes
-  Slack's answer, the card resolves, and a reply says the pick did not count.
-  If cc-slack fails, the card stays open and a reply carries the error.
+- **Answered on the board.** For an open synced card, the daemon calls
+  `cc-slack card-answer` with the label, `--other` for a written-in answer,
+  `--via` the board URL, and `--board-session` with the board subject's session
+  id before appending. Passing `--board-session` lets `cc-slack` skip delivering
+  `slack.action` to the board's own session while still notifying any other
+  watching sessions (withdrawals through `cc-slack card-answer --withdrawn`
+  omit `--board-session`). If the board answer won, the selection lands as a
+  human event (pushed once to the session) and the card resolves (`agent`
+  origin). If Slack had already been answered, the losing board pick is not
+  appended: when the card is still open on the same Slack post, Slack's winning
+  answer lands as a human-origin Slack-mirrored event (`"source": "slack"`),
+  the card resolves (`agent` origin), and an `agent`-origin reply says the pick
+  did not count. If cc-slack fails, the board selection lands as a human event,
+  the card stays open, and an `agent`-origin reply carries the error. If the
+  card changed while `cc-slack card-answer` was in flight (unsynced, rebound to
+  another Slack URL, or resolved by something other than a lost Slack race), a
+  non-losing board pick still lands as a human event without overwriting the
+  card's new state or appending a stale Slack error reply.
 - **Answered in Slack.** The `slack-answer` op records Slack's answer as the
-  question's selection, resolves the card, and replies with a link to the Slack
-  card and the time. A card already resolved keeps its answer.
-- **Undone in Slack.** The `slack-undone` op clears the question's selection,
-  upserts the card `open` with its Slack binding restored (or omitted when that
-  URL was already deleted from Slack), and appends a human-origin undo reply.
+  question's selection (`human` origin with `"source": "slack"`), resolves the
+  card (`agent` origin), and appends an `agent`-origin reply with a link to the
+  Slack card and the time. A card already resolved keeps its answer.
+- **Undone in Slack.** The `slack-undone` op clears the question's selection
+  (`human` origin with `"source": "slack"`), upserts the card `open` (`agent`
+  origin) with its Slack binding restored (or omitted when that URL was already
+  deleted from Slack), and appends an `agent`-origin undo reply.
 
 `cc-present reply` on a synced card, or on any block inside it, also posts the
 reply in the Slack card's own thread through `cc-slack dm-status --about`. Use
@@ -1072,10 +1087,17 @@ it to answer Explain more.
 A board answer names the Slack card by its permalink as well as its `waits`
 id, so another session's card with the same id is never answered.
 
-A `choice.selected` on a resolved synced card returns 409. The daemon writes
-the Slack answer with human origin, because the human gave it, so `watch` and
-`outcomes` carry an answer from either surface the same way: a button as its
-`optionIds` or `verdict`, and words written in as `other`, `note`, or `text`.
+The daemon writes Slack-mirrored answers and undos (`choice.selected`,
+`decision.created`, `input.submitted`) with `human` origin and
+`"source": "slack"`. Because the origin stays `human`, the reducer, `outcomes`,
+`block show`, and the write guard treat a Slack answer the same as a board
+answer — a button as its `optionIds` or `verdict`, and words written in as
+`other`, `note`, or `text` — while the SSE plane withholds those frames from
+named consumers (`channel`, `watch`, `mcp`, `steer`) so `cc-slack`'s own
+`slack.action` is the only event the session receives. A Slack row tap on a
+`triage` or `pr-groups` card (`slack-sync decided`) writes a normal
+`human`-origin `triage.decided` without `"source": "slack"`, because `cc-slack`
+does not deliver a separate `slack.action` for row taps.
 
 ## Session listing
 
@@ -1161,7 +1183,13 @@ the verdict, is the dedup key.
 ## Origin filtering
 
 Browser tabs stream `GET /events` unfiltered, so a tab sees its own echoed events and
-reconciles its optimistic state against them. The agent-side `watch` and channel use
-`exclude_origin=agent`, so the agent is notified of human events and the
-`system`-origin `present.closed` close — but never of its own `agent` writes. `watch`
-terminates when the `present.closed` frame arrives.
+reconciles its optimistic state against them. The agent-side consumers (`channel`,
+`watch`, `mcp`, `steer`) stream with `exclude_origin=agent`, so the agent is notified
+of human events and the `system`-origin `present.closed` close — but never of its own
+`agent` writes. `watch` terminates when the `present.closed` frame arrives.
+
+For named consumers (`consumer` non-empty), the daemon's `WithholdFrame` hook also
+withholds `human`-origin Slack-mirrored frames (`choice.selected`, `decision.created`,
+and `input.submitted` carrying `"source": "slack"`) and advances the consumer cursor
+past them. Anonymous browser streams omit `consumer`, so tabs still receive those
+frames live while the session receives only `cc-slack`'s `slack.action`.

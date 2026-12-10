@@ -23,6 +23,7 @@ import (
 
 const (
 	defaultWithdrawReason  = "removed from the board"
+	defaultResolvedReason  = "resolved on the board"
 	deletedFromSlackPrefix = "Deleted from Slack: "
 	slackCallTimeout       = 30 * time.Second
 )
@@ -53,8 +54,9 @@ type withdrawal struct {
 }
 
 type droppedCard struct {
-	ID    string `json:"id"`
-	Slack string `json:"slack"`
+	ID     string `json:"id"`
+	Slack  string `json:"slack"`
+	Reason string `json:"reason,omitempty"`
 }
 
 func mirroredCopy(b doc.Block, withdrawn map[string]bool) string {
@@ -115,13 +117,35 @@ func withoutWithdrawn(b doc.Block, withdrawn map[string]bool) doc.Block {
 	return b
 }
 
-func droppedCards(st *state.State, after *doc.Doc, withdrawn map[string]bool) []droppedCard {
+func resolvedCard(b doc.Block) bool {
+	card, ok := b.(*doc.Card)
+	return ok && card.Status == slackcards.Resolved
+}
+
+func resolvedWithdrawal(st *state.State, prev, next doc.Block, withdrawn map[string]bool, reason string) *droppedCard {
+	if !resolvedCard(next) {
+		return nil
+	}
+	url := withdrawnCopy(st, prev, withdrawn)
+	if url == "" {
+		return nil
+	}
+	return &droppedCard{ID: prev.BlockID(), Slack: url, Reason: cmp.Or(reason, defaultResolvedReason)}
+}
+
+func droppedCards(st *state.State, after *doc.Doc, withdrawn map[string]bool, reason string) []droppedCard {
 	var dropped []droppedCard
 	for _, b := range st.Doc.Blocks {
-		if _, kept := doc.Locate(after, b.BlockID()); !kept {
-			if url := withdrawnCopy(st, b, withdrawn); url != "" {
-				dropped = append(dropped, droppedCard{ID: b.BlockID(), Slack: url})
-			}
+		url := withdrawnCopy(st, b, withdrawn)
+		if url == "" {
+			continue
+		}
+		loc, kept := doc.Locate(after, b.BlockID())
+		switch {
+		case !kept:
+			dropped = append(dropped, droppedCard{ID: b.BlockID(), Slack: url, Reason: reason})
+		case loc.Kind == doc.TopLevel && resolvedCard(loc.Block):
+			dropped = append(dropped, droppedCard{ID: b.BlockID(), Slack: url, Reason: cmp.Or(reason, defaultResolvedReason)})
 		}
 	}
 	return dropped
@@ -154,10 +178,11 @@ func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdr
 			Reason     string        `json:"reason"`
 			ReplacedBy string        `json:"replacedBy"`
 			Dropped    []droppedCard `json:"dropped"`
+			Withdraw   *droppedCard  `json:"withdraw"`
 			Withdrew   int64         `json:"withdrew"`
 		}
 		switch ev.Type {
-		case EventBlockRemoved, EventReplyCreated, EventDocReplaced:
+		case EventBlockRemoved, EventBlockUpserted, EventReplyCreated, EventDocReplaced:
 			if err := json.Unmarshal(ev.Payload, &p); err != nil {
 				return fmt.Errorf("decode %s at seq %d: %w", ev.Type, ev.Seq, err)
 			}
@@ -169,10 +194,14 @@ func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdr
 			if !withdrawn[p.Slack] && !owedHasSlack(owed, p.Slack) {
 				owed[owedCard{ev.Seq, p.ID}] = withdrawal{slack: p.Slack, reason: p.Reason, replacedBy: p.ReplacedBy}
 			}
+		case ev.Type == EventBlockUpserted && p.Withdraw != nil && p.Withdraw.Slack != "":
+			if !withdrawn[p.Withdraw.Slack] && !owedHasSlack(owed, p.Withdraw.Slack) {
+				owed[owedCard{ev.Seq, p.Withdraw.ID}] = withdrawal{slack: p.Withdraw.Slack, reason: p.Withdraw.Reason}
+			}
 		case ev.Type == EventDocReplaced:
 			for _, d := range p.Dropped {
 				if d.Slack != "" && !withdrawn[d.Slack] && !owedHasSlack(owed, d.Slack) {
-					owed[owedCard{ev.Seq, d.ID}] = withdrawal{slack: d.Slack}
+					owed[owedCard{ev.Seq, d.ID}] = withdrawal{slack: d.Slack, reason: d.Reason}
 				}
 			}
 		case ev.Type == EventReplyCreated && p.Withdrew != 0:
@@ -190,11 +219,29 @@ func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdr
 
 func reconcileOwed(st *state.State, owed map[owedCard]withdrawal, withdrawn map[string]bool) {
 	live := liveOpenSlack(st.Doc)
+	answered := answeredSlack(st)
 	for key, w := range owed {
-		if withdrawn[w.slack] || live[w.slack] {
+		if withdrawn[w.slack] || live[w.slack] || answered[w.slack] {
 			delete(owed, key)
 		}
 	}
+}
+
+func answeredSlack(st *state.State) map[string]bool {
+	var answered map[string]bool
+	for _, b := range st.Doc.Blocks {
+		card, ok := b.(*doc.Card)
+		if !ok || card.Slack == nil {
+			continue
+		}
+		if _, yes := st.AnsweredBy(card); yes {
+			if answered == nil {
+				answered = map[string]bool{}
+			}
+			answered[card.Slack.URL] = true
+		}
+	}
+	return answered
 }
 
 func liveOpenSlack(d *doc.Doc) map[string]bool {

@@ -202,7 +202,7 @@ func TestASlackAnswerResolvesAnApprovalOrAnInputOnTheBoard(t *testing.T) {
 func TestABoardExplainMorePickLeavesItsSlackCardOpen(t *testing.T) {
 	explained := strings.Replace(syncedCardJSON, `{"id":"answer-2","label":"Hold"}`, `{"id":"answer-2","label":"Hold"},{"id":"more","label":"Explain more"}`, 1)
 	h := newRestHarnessWith(t, `{"version":1,"title":"T","blocks":[`+explained+`]}`, emptyPackLoader(t))
-	h.rs.answerSlack = func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+	h.rs.answerSlack = func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 		t.Error("an Explain more pick answered the Slack card")
 		return slackcards.SlackAnswer{}, nil
 	}
@@ -230,7 +230,7 @@ func TestABoardAnswerOnAnApprovalOrAnInputAnswersItsSlackCard(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
 			h := newRestHarnessWith(t, `{"version":1,"title":"T","blocks":[`+syncedQuestion("c", tt.control)+`]}`, emptyPackLoader(t))
-			h.rs.answerSlack = func(_ context.Context, waits, _, label string, other bool, _ string) (slackcards.SlackAnswer, error) {
+			h.rs.answerSlack = func(_ context.Context, waits, _, label string, other bool, _, _ string) (slackcards.SlackAnswer, error) {
 				calls = append(calls, fmt.Sprintf("%s|%s|%v", waits, label, other))
 				return slackcards.SlackAnswer{Answered: true, Label: label, Other: other}, nil
 			}
@@ -258,7 +258,7 @@ func TestClearingAnApprovalOrBlankingAnInputAsksSlackNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRestHarnessWith(t, `{"version":1,"title":"T","blocks":[`+syncedQuestion("c", tt.control)+`]}`, emptyPackLoader(t))
-			h.rs.answerSlack = func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+			h.rs.answerSlack = func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 				t.Fatal("cc-slack was asked to answer")
 				return slackcards.SlackAnswer{}, nil
 			}
@@ -289,7 +289,7 @@ func TestRewritingACardKeepsItsSlackPost(t *testing.T) {
 	}
 }
 
-func TestASlackAnswerReachesAWatcherAsTheHumansOwn(t *testing.T) {
+func TestASlackAnswerRecordsAsTheHumansOwnAndWithholdsEcho(t *testing.T) {
 	tests := []struct {
 		name    string
 		control string
@@ -317,6 +317,9 @@ func TestASlackAnswerReachesAWatcherAsTheHumansOwn(t *testing.T) {
 			events := h.eventsOfType(t, r.SubjectID, tt.event)
 			if len(events) != 1 || events[0].Origin != ccevent.OriginHuman {
 				t.Fatalf("%s events = %+v, want one from the human", tt.event, events)
+			}
+			if !isSlackMirrorFrame("", events[0]) {
+				t.Errorf("%s event %s was not marked as a Slack mirror frame", tt.event, events[0].Payload)
 			}
 			if !strings.Contains(string(events[0].Payload), tt.payload) {
 				t.Errorf("payload %s lacks %s", events[0].Payload, tt.payload)
@@ -347,14 +350,14 @@ func (h *restHarness) reduce(t *testing.T) state.State {
 
 func TestBoardPickAnswersTheSlackCardOnce(t *testing.T) {
 	var calls []string
-	h := newSyncedRestHarness(t, func(_ context.Context, waits, card, label string, other bool, via string) (slackcards.SlackAnswer, error) {
-		calls = append(calls, fmt.Sprintf("%s|%s|%s|%v|%s", waits, card, label, other, via))
+	h := newSyncedRestHarness(t, func(_ context.Context, waits, card, label string, other bool, via, boardSession string) (slackcards.SlackAnswer, error) {
+		calls = append(calls, fmt.Sprintf("%s|%s|%s|%v|%s|%s", waits, card, label, other, via, boardSession))
 		return slackcards.SlackAnswer{Answered: true, Label: label}, nil
 	})
 	if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
 		t.Fatalf("pick = %d %s", w.Code, w.Body)
 	}
-	want := []string{"step-3:merge|" + slackPermalink + "|Merge|false|http://example.com/p/board--abcd0000"}
+	want := []string{"step-3:merge|" + slackPermalink + "|Merge|false|http://example.com/p/board--abcd0000|s1"}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("cc-slack calls = %q, want %q", calls, want)
 	}
@@ -372,7 +375,7 @@ func TestBoardPickAnswersTheSlackCardOnce(t *testing.T) {
 
 func TestALaterAnswerOnAResolvedCardCorrectsTheRecordedOne(t *testing.T) {
 	calls := 0
-	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _ string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, _ bool, _, _ string) (slackcards.SlackAnswer, error) {
 		calls++
 		return slackcards.SlackAnswer{Answered: true, Label: label}, nil
 	})
@@ -402,7 +405,7 @@ func TestALaterAnswerOnAResolvedCardCorrectsTheRecordedOne(t *testing.T) {
 
 func TestBoardWriteInLosesToAnEarlierSlackAnswer(t *testing.T) {
 	var sent []string
-	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, other bool, _ string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(_ context.Context, _, _, label string, other bool, _, _ string) (slackcards.SlackAnswer, error) {
 		sent = append(sent, fmt.Sprintf("%s|%v", label, other))
 		return slackcards.SlackAnswer{Answered: false, Label: "Hold"}, nil
 	})
@@ -425,7 +428,7 @@ func TestBoardWriteInLosesToAnEarlierSlackAnswer(t *testing.T) {
 }
 
 func TestBoardPickThatCannotReachSlackLeavesTheCardOpen(t *testing.T) {
-	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 		return slackcards.SlackAnswer{}, errors.New("cc-slack card-answer: no waiting card")
 	})
 	if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
@@ -487,7 +490,7 @@ func TestSlackCardRefusesACardWhoseChildIDsCollideWithTheBoard(t *testing.T) {
 }
 
 func TestBoardPickLosingToASlackWriteInRecordsTheWriteIn(t *testing.T) {
-	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string) (slackcards.SlackAnswer, error) {
+	h := newSyncedRestHarness(t, func(context.Context, string, string, string, bool, string, string) (slackcards.SlackAnswer, error) {
 		return slackcards.SlackAnswer{Answered: false, Label: "Hold", Other: true}, nil
 	})
 	if w := h.post(t, `{"subject":"board--abcd0000","nonce":"n1","interaction":{"type":"choice.selected","blockId":"step-3:merge-answer","optionIds":["answer-1"]}}`); w.Code != http.StatusOK {
@@ -1083,9 +1086,12 @@ func TestSlackUndoneReopensChoiceDecisionAndInputCards(t *testing.T) {
 			if len(added) != 3 {
 				t.Fatalf("undo appended %d events, want 3", len(added))
 			}
-			for _, ev := range added {
-				if ev.Origin != ccevent.OriginHuman {
-					t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginHuman)
+			if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", ccevent.Event{Origin: added[0].Origin, Type: added[0].Type, Payload: added[0].Payload}) {
+				t.Errorf("undo clear event %s had origin %q payload %s, want human Slack mirror", added[0].Type, added[0].Origin, added[0].Payload)
+			}
+			for _, ev := range added[1:] {
+				if ev.Origin != ccevent.OriginAgent {
+					t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginAgent)
 				}
 			}
 			if tt.wantChoice && !strings.Contains(string(added[0].Payload), `"optionIds":[]`) {
@@ -1165,9 +1171,16 @@ func TestSlackUndoneReopensADeletedCardWithoutItsBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ev := range after[len(before):] {
-		if ev.Origin != ccevent.OriginHuman {
-			t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginHuman)
+	added := after[len(before):]
+	if len(added) != 3 {
+		t.Fatalf("undo appended %d events, want 3", len(added))
+	}
+	if added[0].Origin != ccevent.OriginHuman || !isSlackMirrorFrame("", ccevent.Event{Origin: added[0].Origin, Type: added[0].Type, Payload: added[0].Payload}) {
+		t.Errorf("undo clear event %s had origin %q payload %s, want human Slack mirror", added[0].Type, added[0].Origin, added[0].Payload)
+	}
+	for _, ev := range added[1:] {
+		if ev.Origin != ccevent.OriginAgent {
+			t.Errorf("undo event %s had origin %q, want %q", ev.Type, ev.Origin, ccevent.OriginAgent)
 		}
 	}
 }

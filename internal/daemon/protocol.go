@@ -64,15 +64,15 @@ const (
 // envelope itself.
 type body struct {
 	Writer
-	Posted      bool            `json:"posted,omitempty"`     // slack-card: the card's Slack post is out; bind it to the card as it now stands
-	New         bool            `json:"new,omitempty"`        // start
-	Replace     bool            `json:"replace,omitempty"`    // start | import-verdicts
-	Title       string          `json:"title,omitempty"`      // start | round | push,upsert-block round-title
-	Doc         json.RawMessage `json:"doc,omitempty"`        // start | push
-	Block       json.RawMessage `json:"block,omitempty"`      // upsert-block
-	After       string          `json:"after,omitempty"`      // upsert-block | move-block
-	ID          string          `json:"id,omitempty"`         // remove-block | reply | block-show
-	Reason      string          `json:"reason,omitempty"`     // remove-block
+	Posted      bool            `json:"posted,omitempty"`  // slack-card: the card's Slack post is out; bind it to the card as it now stands
+	New         bool            `json:"new,omitempty"`     // start
+	Replace     bool            `json:"replace,omitempty"` // start | import-verdicts
+	Title       string          `json:"title,omitempty"`   // start | round | push,upsert-block round-title
+	Doc         json.RawMessage `json:"doc,omitempty"`     // start | push
+	Block       json.RawMessage `json:"block,omitempty"`   // upsert-block
+	After       string          `json:"after,omitempty"`   // upsert-block | move-block
+	ID          string          `json:"id,omitempty"`      // remove-block | reply | block-show
+	Reason      string          `json:"reason,omitempty"`
 	ReplacedBy  string          `json:"replacedBy,omitempty"` // remove-block
 	OwnerOrder  string          `json:"ownerOrder,omitempty"` // remove-block
 	BlockID     string          `json:"blockId,omitempty"`    // reply

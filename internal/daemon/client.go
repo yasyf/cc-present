@@ -96,8 +96,8 @@ const (
 
 // Start creates or resumes the window's artifact, optionally seeding it with a
 // document w writes.
-func (cl *Client) Start(ctx context.Context, session, scope string, pid int, w Writer, mode StartMode, named bool, reopen []string, reask Reask, title string, docJSON json.RawMessage) (StartResult, error) {
-	reply, res, err := cl.do(ctx, OpStart, session, scope, pid, body{Writer: w, New: mode == StartNew, Replace: mode == StartReplace, Named: named, Reopen: reopen, Reask: reask, Title: title, Doc: docJSON})
+func (cl *Client) Start(ctx context.Context, session, scope string, pid int, w Writer, mode StartMode, named bool, reopen []string, reask Reask, reason, title string, docJSON json.RawMessage) (StartResult, error) {
+	reply, res, err := cl.do(ctx, OpStart, session, scope, pid, body{Writer: w, New: mode == StartNew, Replace: mode == StartReplace, Named: named, Reopen: reopen, Reask: reask, Reason: reason, Title: title, Doc: docJSON})
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -108,8 +108,8 @@ func (cl *Client) Start(ctx context.Context, session, scope string, pid int, w W
 // revision the write landed at, the artifact's display URLs, and the round it
 // advanced into. round is the caller's declared round intent ("", "current", or
 // "new"); roundTitle titles a newly opened round.
-func (cl *Client) Push(ctx context.Context, session, scope string, pid int, w Writer, docJSON json.RawMessage, reopen []string, reask Reask, round, roundTitle string) (PushResult, error) {
-	_, res, err := cl.do(ctx, OpPush, session, scope, pid, body{Writer: w, Doc: docJSON, Reopen: reopen, Reask: reask, Round: round, Title: roundTitle})
+func (cl *Client) Push(ctx context.Context, session, scope string, pid int, w Writer, docJSON json.RawMessage, reopen []string, reask Reask, reason, round, roundTitle string) (PushResult, error) {
+	_, res, err := cl.do(ctx, OpPush, session, scope, pid, body{Writer: w, Doc: docJSON, Reopen: reopen, Reask: reask, Reason: reason, Round: round, Title: roundTitle})
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -131,8 +131,8 @@ type UpsertResult struct {
 // UpsertBlock inserts or replaces a single block as w, optionally after another.
 // round is the caller's declared round intent ("", "current", or "new") and
 // roundTitle titles a newly opened round.
-func (cl *Client) UpsertBlock(ctx context.Context, session, scope string, pid int, w Writer, blockJSON json.RawMessage, reopen []string, reask Reask, after, round, roundTitle string) (UpsertResult, error) {
-	_, res, err := cl.do(ctx, OpUpsertBlock, session, scope, pid, body{Writer: w, Block: blockJSON, Reopen: reopen, Reask: reask, After: after, Round: round, Title: roundTitle})
+func (cl *Client) UpsertBlock(ctx context.Context, session, scope string, pid int, w Writer, blockJSON json.RawMessage, reopen []string, reask Reask, reason, after, round, roundTitle string) (UpsertResult, error) {
+	_, res, err := cl.do(ctx, OpUpsertBlock, session, scope, pid, body{Writer: w, Block: blockJSON, Reopen: reopen, Reask: reask, Reason: reason, After: after, Round: round, Title: roundTitle})
 	out := UpsertResult{Round: res.Round, Rev: res.Rev, Warnings: res.Warnings}
 	if err != nil || res.Reworded == nil {
 		return out, err

@@ -14,7 +14,7 @@ func TestControlSnapshotAndInteract(t *testing.T) {
 	dir := t.TempDir()
 
 	docJSON := json.RawMessage(`{"version":1,"title":"MCP Board","blocks":[{"id":"ship","type":"approval","prompt":"Ship it?"}]}`)
-	started, err := cl.Start(ctx, "sess-mcp", dir, 0, Writer{}, StartReplace, false, nil, Reask{}, "", docJSON)
+	started, err := cl.Start(ctx, "sess-mcp", dir, 0, Writer{}, StartReplace, false, nil, Reask{}, "", "", docJSON)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
