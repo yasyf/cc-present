@@ -542,3 +542,30 @@ func TestNewWordsOnAnAnsweredCardEditItsOwnSlackPost(t *testing.T) {
 		t.Errorf("card %+v, want the new title over the same answers, replacing its own post %s", sent, post)
 	}
 }
+
+func TestNewWordsOnAResolvedCardThatLeftSlackMakeNoSlackCall(t *testing.T) {
+	const (
+		beforeRaw = `{"id":"c","type":"card","title":"Merge #41 now?","status":"resolved","children":[{"id":"q","type":"choice","options":[{"id":"a","label":"Merge","recommended":true},{"id":"b","label":"Hold"}]}]}`
+		afterRaw  = `{"id":"c","type":"card","title":"Merge #41 today?","status":"resolved","children":[{"id":"q","type":"choice","options":[{"id":"a","label":"Merge","recommended":true},{"id":"b","label":"Hold"}]}]}`
+	)
+	blk, err := doc.DecodeBlock(json.RawMessage(afterRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := blk.(*doc.Card)
+	if _, ok := rewording(card, nil); ok {
+		t.Fatal("rewording returned true for a resolved card with no Slack post")
+	}
+	t.Setenv("PATH", t.TempDir())
+	var out, warn bytes.Buffer
+	if err := rewordPost(t.Context(), nil, board{session: "s1"}, card, nil, &out, &warn); err != nil {
+		t.Fatalf("rewordPost: %v", err)
+	}
+	if out.Len() != 0 || warn.Len() != 0 {
+		t.Fatalf("rewordPost wrote out=%q warn=%q, want silence", out.String(), warn.String())
+	}
+	picked, nudges := writtenQuestions(writtenBoard(t, beforeRaw), writtenBoard(t, afterRaw), []doc.Block{card})
+	if len(picked) != 0 || len(nudges) != 0 {
+		t.Fatalf("writtenQuestions = %v %v, want no new Slack post for a resolved card", ids(picked), nudges)
+	}
+}
