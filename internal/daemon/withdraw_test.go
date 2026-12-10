@@ -507,6 +507,64 @@ func TestAnOldResolvedCardReopenedOnTheSameURLIsNotDeleted(t *testing.T) {
 	})
 }
 
+func TestAnOpenCardReplacingAURLPreventsDeletingTheResolvedCard(t *testing.T) {
+	replacing := strings.ReplaceAll(strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, `"replaces":"`+slackPermalink+`",`, 1), "step-3:merge", "step-4:release")
+	t.Run("old shape", func(t *testing.T) {
+		h := newHarness(t)
+		sub, _ := seedOldShapeResolve(t, h, "s1", syncedCardJSON)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: blockUpsertedPayload(json.RawMessage(replacing), "", Writer{}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("deletes = %+v, want none when an open card replaces %q", got, slackPermalink)
+		}
+		if got := deletedReplies(t, h, sub); len(got) != 0 {
+			t.Fatalf("deleted replies = %q, want none", got)
+		}
+	})
+
+	t.Run("new shape", func(t *testing.T) {
+		h := newHarness(t)
+		sub := postSynced(t, h, syncedCardJSON)
+		resolved := strings.Replace(strings.Replace(syncedCardJSON, `"slack":{"url":"`+slackPermalink+`"},`, "", 1), `"type":"card",`, `"type":"card","status":"resolved",`, 1)
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: cardSettledPayload(json.RawMessage(resolved), slackPermalink, answeredWithdrawReason, Writer{Lane: slackAnswerLane, keepOwner: true}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+			SubjectID: sub, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: blockUpsertedPayload(json.RawMessage(replacing), "", Writer{}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		forgetBoardsExcept(h.cc.DB(), nil)
+		f := &fakeDeleter{}
+		mirrorTo(t, h, f)
+		if err := warmBoards(context.Background(), h.cc.DB()); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, h, sub)
+		if got := f.made(); len(got) != 0 {
+			t.Fatalf("deletes = %+v, want none when an open card replaces %q", got, slackPermalink)
+		}
+		if got := deletedReplies(t, h, sub); len(got) != 0 {
+			t.Fatalf("deleted replies = %q, want none", got)
+		}
+	})
+}
+
 func TestAfterAnOldCardsDeleteUpdateBlockDropsSlackAndRemoveBlockDoesNotDeleteAgain(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

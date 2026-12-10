@@ -175,8 +175,9 @@ func trackWithdrawals(events []state.Event, owed map[owedCard]withdrawal, withdr
 }
 
 func reconcileOwed(st *state.State, owed map[owedCard]withdrawal, withdrawn map[string]bool) {
+	live := liveOpenSlack(st.Doc)
 	for key, w := range owed {
-		if withdrawn[w.slack] || !stillOwed(st, key, w) {
+		if withdrawn[w.slack] || !stillOwed(st, key, w, live) {
 			delete(owed, key)
 		}
 	}
@@ -185,7 +186,7 @@ func reconcileOwed(st *state.State, owed map[owedCard]withdrawal, withdrawn map[
 		if !ok || card.Status != slackcards.Resolved || card.Slack == nil {
 			continue
 		}
-		if withdrawn[card.Slack.URL] || owedHasSlack(owed, card.Slack.URL) || liveOpenSlack(st.Doc, card.Slack.URL) {
+		if withdrawn[card.Slack.URL] || owedHasSlack(owed, card.Slack.URL) || live[card.Slack.URL] {
 			continue
 		}
 		w, _ := st.Written(card.ID)
@@ -193,18 +194,36 @@ func reconcileOwed(st *state.State, owed map[owedCard]withdrawal, withdrawn map[
 	}
 }
 
-func liveOpenSlack(d *doc.Doc, url string) bool {
-	for _, b := range d.Blocks {
-		if card, ok := b.(*doc.Card); ok && card.Status != slackcards.Resolved && card.Slack != nil && card.Slack.URL == url {
-			return true
+func liveOpenSlack(d *doc.Doc) map[string]bool {
+	var live map[string]bool
+	add := func(url string) {
+		if url == "" {
+			return
 		}
+		if live == nil {
+			live = map[string]bool{}
+		}
+		live[url] = true
 	}
-	return false
+	for _, b := range d.Blocks {
+		card, ok := b.(*doc.Card)
+		if !ok || card.Status == slackcards.Resolved {
+			continue
+		}
+		if card.Slack != nil {
+			add(card.Slack.URL)
+		}
+		add(card.Replaces)
+	}
+	return live
 }
 
-func stillOwed(st *state.State, key owedCard, w withdrawal) bool {
+func stillOwed(st *state.State, key owedCard, w withdrawal, live map[string]bool) bool {
 	if !w.answered {
 		return true
+	}
+	if live[w.slack] {
+		return false
 	}
 	if w.waits != "" {
 		loc, ok := doc.Locate(st.Doc, key.card)
@@ -221,9 +240,6 @@ func stillOwed(st *state.State, key owedCard, w withdrawal) bool {
 			}
 		}
 		return true
-	}
-	if liveOpenSlack(st.Doc, w.slack) {
-		return false
 	}
 	loc, ok := doc.Locate(st.Doc, key.card)
 	if !ok {
@@ -244,7 +260,7 @@ func (m *slackMirror) tryDelete(ctx context.Context, db *sql.DB, subID string, b
 		board.mu.Unlock()
 		return false, err
 	}
-	if board.withdrawn[w.slack] || !stillOwed(&board.st, key, w) {
+	if board.withdrawn[w.slack] || !stillOwed(&board.st, key, w, liveOpenSlack(board.st.Doc)) {
 		delete(board.owed, key)
 		board.mu.Unlock()
 		return false, nil
