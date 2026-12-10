@@ -373,7 +373,9 @@ func TestAFailedDeleteOnAnAnsweredCardRetriesOnTheBoardsNextEvent(t *testing.T) 
 	if got := deletedReplies(t, h, sub); len(got) != 0 {
 		t.Fatalf("a failed delete was recorded as deleted: %q", got)
 	}
-	postSynced(t, h, strings.ReplaceAll(syncedCardJSON, "step-3:merge", "step-4:release"))
+	if r := handleUpsertBlock(slackWindow(h, body{Block: json.RawMessage(`{"id":"note","type":"markdown","md":"context"}`), Round: "current"}), doc.NoPacks); !r.OK {
+		t.Fatal(r.Error)
+	}
 	board, err := caughtUp(context.Background(), h.cc.DB(), sub)
 	if err != nil {
 		t.Fatal(err)
