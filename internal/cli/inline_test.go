@@ -249,6 +249,7 @@ func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
 type allowAllPacks struct{}
 
 func (allowAllPacks) ValidateBlock(string, json.RawMessage) error { return nil }
+
 func (allowAllPacks) Interactive(string) bool { return false }
 
 func TestDryRunUIPageMediaFailures(t *testing.T) {
