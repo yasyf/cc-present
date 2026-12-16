@@ -552,3 +552,22 @@ func TestToSlackDrawsAPackBlockThatNamesAPictureAndALinkAsAWorkObject(t *testing
 		t.Fatalf("Artifacts = %+v, want %+v", got, want)
 	}
 }
+
+func TestToSlackPRCarriesDemoLinkAndPosterStill(t *testing.T) {
+	c := card(t, `{"id":"card-demo","type":"card","title":"Land PR #41?","children":[`+
+		`{"id":"p","type":"pr","repo":"acme/app","number":41,"title":"Relay fix","head":"abc1234","change":"Chats load","video":"https://cdn.example.com/demo.webm","poster":"https://cdn.example.com/poster.png"},`+
+		`{"id":"q","type":"choice","options":[{"id":"o1","label":"Approve","recommended":true},{"id":"o2","label":"Hold"}]}]}`)
+	q, err := slackcards.Check(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slackcards.ToSlack(c, q, nil)
+	if len(got.PRs) != 1 || got.PRs[0].ShowMe != "[Watch demo](https://cdn.example.com/demo.webm)" {
+		t.Fatalf("prs = %+v, want demo link in ShowMe", got.PRs)
+	}
+	wantImgs := []slackcards.Image{{Src: "https://cdn.example.com/poster.png", Title: "Relay fix"}}
+	if imgs := slackcards.Images(c); !slices.Equal(imgs, wantImgs) {
+		t.Fatalf("Images = %+v, want %+v", imgs, wantImgs)
+	}
+}
+

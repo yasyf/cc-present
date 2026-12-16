@@ -259,3 +259,33 @@ func TestARetiredGroupCardLeavesOutAPRThatMovedGroups(t *testing.T) {
 		t.Fatalf("retired body = %q, want PR 41 alone: PR 42 lives on in Signup", retired)
 	}
 }
+
+func TestGroupCardCarriesDemoLinkAndPosterStill(t *testing.T) {
+	r1 := row(41, "abc1234def")
+	r1.Video = "https://cdn.example.com/demo.webm"
+	r1.Poster = "https://cdn.example.com/poster.png"
+	r2 := row(42, "fed4321abc")
+	r2.Poster = "asset:" + strings.Repeat("b", 64)
+	r2.Md = "## Show me\nhttps://cdn.example.com/from-md.mp4\nWalkthrough clip."
+	g, group := merges(r1, r2)
+	g.ID = "pg"
+
+	cards := slackcards.GroupCard(g, group, nil, true, 0)
+	if len(cards) != 1 || len(cards[0].Rows) != 2 {
+		t.Fatalf("cards = %+v", cards)
+	}
+	if got := cards[0].Rows[0].PR.ShowMe; got != "[Watch demo](https://cdn.example.com/demo.webm)" {
+		t.Errorf("row 0 ShowMe = %q", got)
+	}
+	if got := cards[0].Rows[1].PR.ShowMe; got != "[Watch demo](https://cdn.example.com/from-md.mp4)" {
+		t.Errorf("row 1 ShowMe = %q", got)
+	}
+	if !strings.Contains(cards[0].Body, "![PR #41 demo](https://cdn.example.com/poster.png)") {
+		t.Errorf("body = %q, want https poster picture line for PR #41", cards[0].Body)
+	}
+	wantPosters := []slackcards.Image{{Src: r2.Poster, Title: "PR #42 demo"}}
+	if !slices.Equal(cards[0].Posters, wantPosters) {
+		t.Errorf("Posters = %+v, want %+v", cards[0].Posters, wantPosters)
+	}
+}
+

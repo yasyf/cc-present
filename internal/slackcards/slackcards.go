@@ -5,17 +5,27 @@ package slackcards
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/yasyf/daemonkit/paths"
+
+	"github.com/yasyf/cc-present/internal/assets"
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/prs"
 	"github.com/yasyf/cc-present/internal/state"
 )
 
@@ -121,6 +131,7 @@ type StatusCard struct {
 	// Hints are the words to read for an option, keyed by the option.
 	Hints     map[string]string `json:"hints,omitempty"`
 	Artifacts []Artifact        `json:"artifacts,omitempty"`
+	Posters   []Image           `json:"-"`
 }
 
 // Artifact is a picture a pack block names for Slack, which cc-slack uploads
@@ -152,6 +163,7 @@ type CardPR struct {
 	Plan   string `json:"plan"`
 	ELI5   string `json:"eli5"`
 	Blocks string `json:"blocks"`
+	ShowMe string `json:"show_me,omitempty"`
 }
 
 // Decided is a tap on a group card's row, as `cc-present slack-sync decided` reads it.
@@ -363,8 +375,9 @@ func ToSlack(c *doc.Card, q doc.Block, posts Posts) StatusCard {
 			}
 		case *doc.PR:
 			url := fmt.Sprintf("https://github.com/%s/pull/%d", b.Repo, b.Number)
-			if b.Change != "" || b.Plan != "" || b.ELI5 != "" || b.Blocker != "" {
-				sc.PRs = append(sc.PRs, CardPR{URL: url, Title: b.Title, Head: b.Head, Change: b.Change, Plan: b.Plan, ELI5: b.ELI5, Blocks: b.Blocker})
+			video, _ := prDemo(b.Video, b.Poster, b.Summary)
+			if b.Change != "" || b.Plan != "" || b.ELI5 != "" || b.Blocker != "" || video != "" {
+				sc.PRs = append(sc.PRs, CardPR{URL: url, Title: b.Title, Head: b.Head, Change: b.Change, Plan: b.Plan, ELI5: b.ELI5, Blocks: b.Blocker, ShowMe: demoShowMe(video)})
 				continue
 			}
 			sc.Refs = append(sc.Refs, Ref{URL: url})
@@ -514,6 +527,10 @@ func Images(c *doc.Card) []Image {
 		switch b := child.(type) {
 		case *doc.Image:
 			images = append(images, Image{b.Src, cmp.Or(b.Caption, b.Alt)})
+		case *doc.PR:
+			if _, poster := prDemo(b.Video, b.Poster, b.Summary); poster != "" {
+				images = append(images, Image{poster, cmp.Or(b.Title, fmt.Sprintf("PR #%d demo", b.Number))})
+			}
 		case *doc.Choice:
 			for _, o := range b.Options {
 				if v, ok := o.Visual.(*doc.Image); ok {
@@ -523,6 +540,33 @@ func Images(c *doc.Card) []Image {
 		}
 	}
 	return images
+}
+
+func prDemo(video, poster, md string) (string, string) {
+	if (video == "" || poster == "") && md != "" {
+		parsed := prs.ParseBody(md)
+		for _, m := range parsed.Media {
+			if m.Kind == "video" {
+				if video == "" {
+					video = m.Src
+				}
+				if poster == "" && m.Poster != "" {
+					poster = m.Poster
+				}
+			}
+			if m.Kind == "image" && poster == "" {
+				poster = m.Src
+			}
+		}
+	}
+	return video, poster
+}
+
+func demoShowMe(video string) string {
+	if video == "" {
+		return ""
+	}
+	return fmt.Sprintf("[Watch demo](%s)", video)
 }
 
 // Same reports whether two cards ask the same thing in Slack, so posting the
@@ -642,6 +686,11 @@ var (
 
 var mrkdwnEscapes = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "**", "*")
 
+type rowPoster struct {
+	number int
+	src    string
+}
+
 // GroupCard is the cc-slack cards for one group of a pr-groups block, one per
 // maxPRRows rows: a row with buttons for each pull request whose verdict does
 // not stand at its head, and a line naming the verdict for each one whose verdict
@@ -650,6 +699,7 @@ var mrkdwnEscapes = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", 
 // last push could fill but its rows no longer reach settles with no buttons.
 func GroupCard(g *doc.PRGroups, group doc.PRGroup, verdicts map[string]state.Decision, live bool, held int) []StatusCard {
 	var rows []Row
+	var rowPosters []rowPoster
 	var settled []string
 	for _, r := range group.PRs {
 		d, decided := verdicts[doc.RowID(r.Number)]
@@ -659,18 +709,21 @@ func GroupCard(g *doc.PRGroups, group doc.PRGroup, verdicts map[string]state.Dec
 		case !live:
 			settled = append(settled, prLink(g.Repo, r)+" · left the board")
 		default:
+			video, poster := prDemo(r.Video, r.Poster, r.Md)
 			rows = append(rows, Row{
 				ID:      fmt.Sprintf("%s:%d:%s", g.ID, r.Number, r.Head[:min(len(r.Head), rowHead)]),
 				Text:    rowNote(g.Repo, r, d, decided),
 				Buttons: []string{approveLabel, holdLabel},
 				PR: &CardPR{
 					URL: fmt.Sprintf("https://github.com/%s/pull/%d", g.Repo, r.Number), Title: r.Title, Head: r.Head, Review: r.Review,
-					Change: r.Change, Plan: r.Plan, Blocks: r.Blocker,
+					Change: r.Change, Plan: r.Plan, Blocks: r.Blocker, ShowMe: demoShowMe(video),
 				},
 			})
+			rowPosters = append(rowPosters, rowPoster{number: r.Number, src: poster})
 		}
 	}
 	pages := slices.Collect(slices.Chunk(rows, maxPRRows))
+	posterPages := slices.Collect(slices.Chunk(rowPosters, maxPRRows))
 	key := g.ID + ":" + group.ID
 	cards := make([]StatusCard, max(1, len(pages), (max(len(group.PRs), held)+maxPRRows-1)/maxPRRows))
 	for i := range cards {
@@ -688,6 +741,23 @@ func GroupCard(g *doc.PRGroups, group doc.PRGroup, verdicts map[string]state.Dec
 		}
 	}
 	cards[0].Body = groupBody(group.Summary, settled)
+	for i := range pages {
+		for _, p := range posterPages[i] {
+			if p.src == "" {
+				continue
+			}
+			if strings.HasPrefix(p.src, "https://") {
+				line := fmt.Sprintf("![PR #%d demo](%s)", p.number, p.src)
+				if cards[i].Body != "" {
+					cards[i].Body += "\n" + line
+				} else {
+					cards[i].Body = line
+				}
+				continue
+			}
+			cards[i].Posters = append(cards[i].Posters, Image{Src: p.src, Title: fmt.Sprintf("PR #%d demo", p.number)})
+		}
+	}
 	return cards
 }
 
@@ -833,10 +903,24 @@ func asksNothing(cards []StatusCard) bool {
 	return !slices.ContainsFunc(cards, func(c StatusCard) bool { return len(c.Rows) > 0 })
 }
 
+var posterImageExts = map[string]string{
+	"image/png":  ".png",
+	"image/jpeg": ".jpg",
+	"image/gif":  ".gif",
+	"image/webp": ".webp",
+}
+
 // PostGroupCard posts or edits a group card at the DM root, keeping the message
 // it is bound to watched, the session's own when thread is "", and returns its
 // permalink; a card cc-slack never posted and has nothing to ask returns none.
 func PostGroupCard(ctx context.Context, session, thread string, card StatusCard) (string, error) {
+	store := assets.New(filepath.Join(paths.Paths{App: ".cc-present"}.StateDir(), "assets"))
+	return PostGroupCardWithAssets(ctx, session, thread, card, store)
+}
+
+// PostGroupCardWithAssets posts or edits a group card using store to resolve any
+// asset:<sha256> poster stills carried on card.Posters.
+func PostGroupCardWithAssets(ctx context.Context, session, thread string, card StatusCard, store *assets.Store) (string, error) {
 	raw, err := json.Marshal(card)
 	if err != nil {
 		return "", err
@@ -844,6 +928,31 @@ func PostGroupCard(ctx context.Context, session, thread string, card StatusCard)
 	args := []string{"dm-status", "--card", string(raw), "--session", session}
 	if thread != "" {
 		args = append(args, "--thread", thread)
+	}
+	if len(card.Posters) > 0 {
+		dir, err := os.MkdirTemp("", "cc-present-posters-")
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		for i, poster := range card.Posters {
+			b, err := readPosterBytes(poster.Src, store)
+			if err != nil {
+				return "", fmt.Errorf("group %q: poster %q: %w", card.Group, poster.Title, err)
+			}
+			ext, ok := posterImageExts[http.DetectContentType(b)]
+			if !ok {
+				continue
+			}
+			path := filepath.Join(dir, strconv.Itoa(i), "poster"+ext)
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(path, b, 0o600); err != nil {
+				return "", err
+			}
+			args = append(args, "--file", path)
+		}
 	}
 	out, err := CCSlack(ctx, args...)
 	if err != nil {
@@ -856,4 +965,23 @@ func PostGroupCard(ctx context.Context, session, thread string, card StatusCard)
 		return "", fmt.Errorf("group %q: decode cc-slack reply %q: %w", card.Group, out, err)
 	}
 	return posted.Permalink, nil
+}
+
+func readPosterBytes(src string, store *assets.Store) ([]byte, error) {
+	if sha, ok := strings.CutPrefix(src, "asset:"); ok {
+		b, _, err := store.Get(sha)
+		return b, err
+	}
+	if body, ok := strings.CutPrefix(src, "data:"); ok {
+		meta, data, ok := strings.Cut(body, ",")
+		if !ok {
+			return nil, errors.New("data URI has no comma")
+		}
+		if strings.HasSuffix(meta, ";base64") {
+			return base64.StdEncoding.DecodeString(data)
+		}
+		text, err := url.PathUnescape(data)
+		return []byte(text), err
+	}
+	return nil, fmt.Errorf("unsupported poster source %q", src)
 }
