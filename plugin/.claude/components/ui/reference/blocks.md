@@ -1,7 +1,7 @@
 # ui pack blocks
 
 The `ui` pack renders a [cc-ui](https://github.com/yasyf/cc-ui) page document
-via the `<cc-page>` custom element from the `cc-ui` v0.5.0 package.
+via the `<cc-page>` custom element from the `cc-ui` v0.6.0 package.
 
 To show a bare cc-ui page file (`title`, `glance`, `blocks`, omitting `type`)
 directly, run `cc-present show <file.json>`. It opens a standalone page when
@@ -41,7 +41,8 @@ its own `diagram` block; DOT source shows as a code block.
 ### Local media
 
 Local file paths in `video` (`src`, `poster`), `image` (`src`), `before_after`
-image pairs (`before.src`, `after.src`), `change.media`, and `rows.*.prs[].media`
+image pairs (`before.src`, `after.src`), `path`/`progress` step images
+(`steps[].image.src`), `change.media`, and `rows.*.prs[].media`
 are read by `show`, `push`, `update-block`, and `start --doc`, stored
 content-addressed on the daemon, and rewritten to `asset:<sha256>`. The pack
 resolves `asset:` refs to `/assets/<sha256>` at render time and preserves the

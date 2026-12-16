@@ -193,22 +193,30 @@ func TestValidateShowPage(t *testing.T) {
 	shot := []byte("\x89PNG\r\n\x1a\nshot")
 	before := []byte("\x89PNG\r\n\x1a\nbefore")
 	after := []byte("\x89PNG\r\n\x1a\nafter")
+	stepImg := []byte("\x89PNG\r\n\x1a\nstep")
 
 	mp4Path := writeMediaFile(t, "clip.mp4", mp4)
 	posterPath := writeMediaFile(t, "poster.png", poster)
 	shotPath := writeMediaFile(t, "shot.png", shot)
 	beforePath := writeMediaFile(t, "before.png", before)
 	afterPath := writeMediaFile(t, "after.png", after)
+	stepImgPath := writeMediaFile(t, "step.png", stepImg)
 
 	validRaw := fmt.Sprintf(`{
 		"title": "Release walkthrough",
 		"glance": {"tone": "good", "status": "Ready", "next": "Review clip"},
 		"blocks": [
 			{"kind": "video", "src": %q, "poster": %q},
-			{"kind": "image", "src": %q, "alt": "Dashboard"},
-			{"kind": "before_after", "before": {"src": %q, "alt": "Before"}, "after": {"src": %q, "alt": "After"}}
+			{"kind": "image", "src": %q, "alt": "Dashboard", "caption": "See [metrics](./metrics.md)."},
+			{"kind": "before_after", "before": {"src": %q, "alt": "Before"}, "after": {"src": %q, "alt": "After"}},
+			{"kind": "path", "title": "Try it", "steps": [{"label": "Run proofs", "state": "done", "text": "Verify core."}, {"label": "Check replay", "state": "working", "image": {"src": %q, "alt": "Replay"}}]},
+			{"kind": "tasks", "title": "Checklist", "tasks": [{"title": "Isolate core", "state": "done", "role": "Builder"}]},
+			{"kind": "progress", "title": "Stages", "steps": [{"label": "Schema", "state": "done", "done": 3, "total": 3}]},
+			{"kind": "timeline", "title": "Log", "events": [{"at": "2026-12-16", "kind": "live", "tone": "good", "text": "Clean replay"}]},
+			{"kind": "status", "title": "Checks", "items": [{"label": "Core", "state": "done", "text": "14 proofs green"}]},
+			{"kind": "table", "title": "Canary", "columns": ["Service", "State"], "rows": [["api", {"text": "Healthy", "tone": "good"}], {"cells": ["search", {"text": "Held", "tone": "bad"}], "tone": "bad"}]}
 		]
-	}`, mp4Path, posterPath, shotPath, beforePath, afterPath)
+	}`, mp4Path, posterPath, shotPath, beforePath, afterPath, stepImgPath)
 
 	page, err := prepareShowPage("walkthrough.page.json", []byte(validRaw), "")
 	if err != nil {
@@ -231,6 +239,7 @@ func TestValidateShowPage(t *testing.T) {
 		"asset:" + assets.SHA(shot),
 		"asset:" + assets.SHA(before),
 		"asset:" + assets.SHA(after),
+		"asset:" + assets.SHA(stepImg),
 	} {
 		if !strings.Contains(string(encoded), want) {
 			t.Fatalf("inlined block missing %q: %s", want, encoded)

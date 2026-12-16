@@ -190,12 +190,14 @@ func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
 	shot := append([]byte("\x89PNG\r\n\x1a\n"), []byte("shot")...)
 	before := append([]byte("\x89PNG\r\n\x1a\n"), []byte("before")...)
 	after := append([]byte("\x89PNG\r\n\x1a\n"), []byte("after")...)
+	stepImg := append([]byte("\x89PNG\r\n\x1a\n"), []byte("step")...)
 
 	mp4Path := writeMediaFile(t, "demo.mp4", mp4)
 	posterPath := writeMediaFile(t, "poster.png", poster)
 	shotPath := writeMediaFile(t, "shot.png", shot)
 	beforePath := writeMediaFile(t, "before.png", before)
 	afterPath := writeMediaFile(t, "after.png", after)
+	stepImgPath := writeMediaFile(t, "step.png", stepImg)
 
 	raw := fmt.Sprintf(`{
 		"id": "p1",
@@ -205,9 +207,10 @@ func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
 			{"kind": "video", "src": %q, "poster": %q},
 			{"kind": "video", "src": "https://cdn.example.com/clip.mp4"},
 			{"kind": "image", "src": %q, "alt": "Shot"},
-			{"kind": "before_after", "before": {"src": %q, "alt": "Before"}, "after": {"src": %q, "alt": "After"}}
+			{"kind": "before_after", "before": {"src": %q, "alt": "Before"}, "after": {"src": %q, "alt": "After"}},
+			{"kind": "path", "steps": [{"label": "Verify", "image": {"src": %q, "alt": "Step shot"}}]}
 		]
-	}`, mp4Path, posterPath, shotPath, beforePath, afterPath)
+	}`, mp4Path, posterPath, shotPath, beforePath, afterPath, stepImgPath)
 
 	blk, err := doc.DecodeBlock(json.RawMessage(raw))
 	if err != nil {
@@ -227,8 +230,8 @@ func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
 	if err := json.Unmarshal(encoded, &out); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(out.Blocks) != 4 {
-		t.Fatalf("blocks count = %d, want 4", len(out.Blocks))
+	if len(out.Blocks) != 5 {
+		t.Fatalf("blocks count = %d, want 5", len(out.Blocks))
 	}
 	body := string(encoded)
 	for _, want := range []string{
@@ -237,6 +240,7 @@ func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
 		"asset:" + assets.SHA(shot),
 		"asset:" + assets.SHA(before),
 		"asset:" + assets.SHA(after),
+		"asset:" + assets.SHA(stepImg),
 		"https://cdn.example.com/clip.mp4",
 	} {
 		if !strings.Contains(body, want) {
@@ -290,6 +294,11 @@ func TestDryRunUIPageMediaFailures(t *testing.T) {
 		{
 			name:    "missing before_after image",
 			blocks:  fmt.Sprintf(`{"kind":"before_after","before":{"src":%q,"alt":"a"},"after":{"src":%q,"alt":"b"}}`, pngPath, filepath.Join(t.TempDir(), "absent.png")),
+			wantSub: "not found",
+		},
+		{
+			name:    "missing path step image",
+			blocks:  fmt.Sprintf(`{"kind":"path","steps":[{"label":"s1","image":{"src":%q,"alt":"step"}}]}`, filepath.Join(t.TempDir(), "absent-step.png")),
 			wantSub: "not found",
 		},
 		{

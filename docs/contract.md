@@ -466,7 +466,7 @@ and `nosniff`, and serves snippets as `application/json`.
 
 > **Warning:** pack block fields must not carry an `asset:` URI outside
 > `ui.page`'s media fields (`video`, `image`, `before_after` image pairs,
-> `change.media`, `rows.*.prs[].media`). The garbage collector's reference walk
+> `path`/`progress` step images, `change.media`, `rows.*.prs[].media`). The garbage collector's reference walk
 > does not see other pack-defined fields, so an `asset:` reference inside one is
 > unreferenced to the sweep and its bytes are deleted on the next close. Use
 > `/packs/<name>/dist/…`, `https:`, or `data:` URLs.
