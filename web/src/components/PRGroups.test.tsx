@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
@@ -11,7 +11,11 @@ import type { PresentApi } from '../present';
 import { KeyboardProvider } from '../keyboard';
 import { emptyState } from '../reduce';
 import type { Interactions } from '../events';
+import type { PRLive } from '../pr';
 import type { PRGroups as PRGroupsBlock, PRRow } from '../schema';
+
+vi.mock('../mermaid', () => ({ renderDiagram: vi.fn() }));
+import { renderDiagram } from '../mermaid';
 import { PRGroups } from './PRGroups';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,6 +35,8 @@ globalThis.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+
+const mockRender = vi.mocked(renderDiagram);
 
 const row = (number: number, head: string): PRRow => ({
   number,
@@ -57,6 +63,9 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  mockRender.mockReset();
+  mockRender.mockResolvedValue('<svg data-mmd="1" viewBox="0 0 200 100"><g></g></svg>');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('not found', { status: 404 })));
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -65,6 +74,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   draftStore.reset();
+  vi.unstubAllGlobals();
 });
 
 function render(interactions: Interactions, overrides: Partial<PresentApi> = {}, shown: PRGroupsBlock = block): unknown[] {
@@ -98,6 +108,16 @@ function rowEl(n: number): HTMLElement {
   return container.querySelector(`[data-row="${n}"]`)!;
 }
 
+function rowShadow(n: number): ShadowRoot {
+  const el = rowEl(n).querySelector('cc-page');
+  if (!el?.shadowRoot) throw new Error(`cc-page shadowRoot missing on row ${n}`);
+  return el.shadowRoot;
+}
+
+function shadowButton(n: number, text: string): HTMLButtonElement | undefined {
+  return [...rowShadow(n).querySelectorAll('button')].find((b) => b.textContent?.includes(text));
+}
+
 function button(scope: HTMLElement, text: string): HTMLButtonElement {
   return [...scope.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!;
 }
@@ -106,22 +126,75 @@ describe('PRGroups', () => {
   it('names the stack the row tap also decides', () => {
     const stacked = { ...row(8, 'abc1234'), stack: [{ number: 6, head: '1112223aaa' }, { number: 7, head: '4445556' }] };
     render(withVerdicts({}), {}, { ...block, groups: [{ ...block.groups[0]!, prs: [stacked] }] });
-    expect(rowEl(8).querySelector('.prg-stack')?.textContent).toBe('One tap also decides #6 at 1112223, #7 at 4445556');
+    expect(rowShadow(8).querySelector('.cc-stack-decides')?.textContent).toBe('One tap also decides #6 at 1112223, #7 at 4445556.');
   });
 
-  it('shows the group summary and all five facts on each row', () => {
+  it('shows the group summary and renders the cc-ui PR card facts on each waiting row', () => {
     render(withVerdicts({}));
     expect(container.textContent).toContain('Every chat opens.');
-    for (const label of ['What changes', 'Against the plan', 'Risk', 'Review and CI', 'Blocks landing']) {
-      expect(rowEl(8).textContent).toContain(label);
-    }
-    expect(rowEl(8).textContent).toContain('Users see change 8.');
+    const shadow = rowShadow(8);
+    expect(shadow.textContent).toContain('What changes');
+    expect(shadow.textContent).toContain('Users see change 8.');
+    expect(shadow.textContent).toContain('Against the plan');
+    expect(shadow.textContent).toContain('Risk');
+    expect(shadow.textContent).toContain('Blocks landing');
+    expect(shadow.textContent).toContain('Approved; CI green.');
+    expect(shadow.querySelector('.cc-pr-raw-body')?.textContent).toContain('Full text for 8.');
   });
 
-  it('posts an approval pinned to the row head', () => {
+  it('renders live GitHub demo video, mermaid diagram, and parsed body sections in a row', async () => {
+    const liveRow: PRLive = {
+      repo: 'a/b',
+      number: 8,
+      title: 'Title 8',
+      sections: { summary: 'Live summary from GitHub.', staging: 'Tested on staging.' },
+      media: [{ kind: 'video', src: 'https://cdn.example.com/row-8.mp4', caption: 'Walkthrough' }],
+      diagrams: [{ title: 'Flow', format: 'mermaid', source: 'graph LR\n  One --> Two' }],
+      url: 'https://github.com/a/b/pull/8',
+      author: 'yasyf',
+      state: 'open',
+      base: 'main',
+      head: 'feat-8',
+      headSha: 'abc1234999999',
+      additions: 15,
+      deletions: 2,
+      changedFiles: 1,
+      checks: { state: 'success', total: 1, passed: 1, failed: 0, pending: 0, skipped: 0 },
+      reviewDecision: 'approved',
+      reviews: [{ author: 'rev', state: 'approved' }],
+      labels: [],
+      files: [{ path: 'a.ts', status: 'modified', additions: 15, deletions: 2, patch: '@@ -1 +1 @@\n-x\n+y' }],
+      fetchedAt: new Date().toISOString(),
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(liveRow), { status: 200 })));
+    render(withVerdicts({}));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const shadow = rowShadow(8);
+    expect(shadow.querySelector<HTMLVideoElement>('video')?.getAttribute('src')).toBe('https://cdn.example.com/row-8.mp4');
+    expect(shadow.querySelector('.cc-pr-section[data-pr-body="summary"]')?.textContent).toContain('Live summary from GitHub.');
+    expect(shadow.querySelector('.cc-pr-section[data-pr-body="staging"]')?.textContent).toContain('Tested on staging.');
+    expect(mockRender).toHaveBeenCalledWith('graph LR\n  One --> Two', expect.anything());
+    expect(rowEl(8).querySelector('.diagram-svg svg')).not.toBeNull();
+    expect(rowEl(8).querySelector('.pr-files-head')?.textContent).toBe('1 file');
+  });
+
+  it('posts an approval pinned to the row head when clicking Approve in the cc-ui card', () => {
     const posted = render(withVerdicts({}));
-    act(() => button(rowEl(8), 'Approve').click());
+    act(() => shadowButton(8, 'Approve')!.click());
     expect(posted).toEqual([{ type: 'triage.decided', blockId: 'pg', verdicts: { '8': { verdict: 'approved', head: 'abc1234' } } }]);
+  });
+
+  it('posts a follow-up question prefixed with the PR number', () => {
+    const posted = render(withVerdicts({}));
+    const form = rowShadow(8).querySelector<HTMLFormElement>('.cc-ask-form')!;
+    const textarea = form.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Did staging run?';
+    act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(posted).toEqual([{ type: 'feedback.created', blockId: 'pg', text: '#8: Did staging run?' }]);
   });
 
   it('fans the group approval out to every row', () => {
@@ -139,8 +212,8 @@ describe('PRGroups', () => {
   it('keeps a verdict from an older head visible and asks for a new tap', () => {
     render(withVerdicts({ pg: { '8': { verdict: 'approved', head: '0001111', at: '2026-10-26T20:03:00Z' } } }));
     expect(rowEl(8).className).toContain('prg-stale');
-    expect(rowEl(8).querySelector('.prg-stale')!.textContent).toMatch(/^Approved at 0001111 on .+; new head abc1234 needs your tap\.$/);
-    expect(button(rowEl(8), 'Approve').getAttribute('aria-checked')).toBe('false');
+    expect(rowShadow(8).querySelector('.cc-pr-stale')?.textContent).toBe('Decided at 0001111; head is now abc1234.');
+    expect(shadowButton(8, 'Approve')?.disabled).toBe(false);
   });
 
   it('moves a row answered at its head out of the tap list into the collapsed answered list', () => {
@@ -149,7 +222,7 @@ describe('PRGroups', () => {
     expect(answered.open).toBe(false);
     expect(answered.querySelector('summary')!.textContent).toBe('1 approved, landing');
     expect(answered.contains(rowEl(8))).toBe(true);
-    expect(button(rowEl(8), 'Approve')).toBeUndefined();
+    expect(rowEl(8).querySelector('cc-page')).toBeNull();
     expect(container.querySelectorAll('.prg-rows .prg-row')).toHaveLength(1);
     expect(container.querySelector('.prg-group-count')!.textContent).toBe('1 waiting on you');
   });
@@ -164,29 +237,21 @@ describe('PRGroups', () => {
       }),
     );
     expect(container.querySelector('.prg-group')).toBeNull();
-    expect(container.querySelector('.prg-verdicts')).toBeNull();
     expect(rowEl(9).querySelector('.prg-given')!.textContent).toMatch(/^Your tap at 0001111 on .+ carries to def5678: patch-identical replay$/);
   });
 
   it('applies a key verdict to the row holding focus', () => {
     const posted = render(withVerdicts({}));
-    act(() => button(rowEl(9), 'Approve').dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => shadowButton(9, 'Approve')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true })));
     act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })));
     expect(posted).toEqual([{ type: 'triage.decided', blockId: 'pg', verdicts: { '9': { verdict: 'approved', head: 'def5678' } } }]);
   });
 
   it('locks every verdict once its round is over', () => {
     render(withVerdicts({}), { roundOver: true });
-    expect(button(rowEl(8), 'Approve').disabled).toBe(true);
-    expect(button(rowEl(9), 'Hold').disabled).toBe(true);
+    expect(shadowButton(8, 'Approve')).toBeUndefined();
+    expect(shadowButton(9, 'Hold')).toBeUndefined();
+    expect(rowEl(8).querySelector('cc-page')?.hasAttribute('data-no-ask')).toBe(true);
     expect(container.textContent).not.toContain('Approve all in this group');
-  });
-
-  it('expands a row in place to its full text', () => {
-    render(withVerdicts({}));
-    expect(rowEl(9).textContent).not.toContain('Full text for 9.');
-    act(() => rowEl(9).querySelector<HTMLButtonElement>('.prg-row-head')!.click());
-    expect(rowEl(9).textContent).toContain('Full text for 9.');
-    expect(rowEl(9).querySelector('.pr-block')).not.toBeNull();
   });
 });

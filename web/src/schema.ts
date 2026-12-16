@@ -361,6 +361,13 @@ export interface PR {
   summary?: string;
   files?: string[];
   head?: string;
+  change?: string;
+  plan?: string;
+  eli5?: string;
+  risk?: string;
+  blocker?: string;
+  video?: string;
+  poster?: string;
 }
 
 // Pull requests in one repo grouped by what they change. Each row carries the
@@ -404,6 +411,8 @@ export interface PRRow {
   // The other pull requests of its stack the row stands for; a verdict on the
   // row is recorded for each at its own head.
   stack?: StackMember[];
+  video?: string;
+  poster?: string;
 }
 
 export interface StackMember {
