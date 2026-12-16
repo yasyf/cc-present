@@ -2,7 +2,9 @@ package doc
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -324,8 +326,17 @@ func markdownPtrs(b Block, f func(*string)) {
 	})
 }
 
-// AssetRefs returns the sha256 digest of every asset:<sha256> image reference in
-// b and its children.
+// AssetKind classifies an asset reference as an image or a video.
+type AssetKind int
+
+// AssetImage and AssetVideo distinguish image and video asset references.
+const (
+	AssetImage AssetKind = iota
+	AssetVideo
+)
+
+// AssetRefs returns the sha256 digest of every asset:<sha256> reference in b
+// and its nested blocks, including media fields inside ui.page pack blocks.
 func AssetRefs(b Block) []string {
 	var refs []string
 	for _, p := range assetSrcPtrs(b) {
@@ -333,20 +344,279 @@ func AssetRefs(b Block) []string {
 			refs = append(refs, sha)
 		}
 	}
+	Walk(b, func(b Block) {
+		if pb, ok := b.(*PackBlock); ok && pb.Type == "ui.page" {
+			_ = visitUIPageMedia(pb, func(src string, _ AssetKind) (string, error) {
+				if sha, ok := strings.CutPrefix(src, "asset:"); ok {
+					refs = append(refs, sha)
+				}
+				return src, nil
+			})
+		}
+	})
 	return refs
 }
 
-// RewriteAssetSrcs replaces every image src in b and its children with the result
-// of fn, stopping at and returning the first error fn yields.
-func RewriteAssetSrcs(b Block, fn func(string) (string, error)) error {
+// RewriteAssetSrcs replaces every asset src in b and its nested blocks,
+// including media fields inside ui.page pack blocks, with the result of fn.
+func RewriteAssetSrcs(b Block, fn func(string, AssetKind) (string, error)) error {
 	for _, p := range assetSrcPtrs(b) {
-		v, err := fn(*p)
+		v, err := fn(*p, AssetImage)
 		if err != nil {
 			return err
 		}
 		*p = v
 	}
+	var err error
+	Walk(b, func(b Block) {
+		if err != nil {
+			return
+		}
+		if pb, ok := b.(*PackBlock); ok && pb.Type == "ui.page" {
+			err = visitUIPageMedia(pb, fn)
+		}
+	})
+	return err
+}
+
+func visitUIPageMedia(pb *PackBlock, fn func(string, AssetKind) (string, error)) error {
+	if raw, ok := pb.Fields["blocks"]; ok {
+		next, changed, err := rewriteJSONArray(raw, func(item json.RawMessage) (json.RawMessage, bool, error) {
+			return rewriteUIPageBlock(item, fn)
+		})
+		if err != nil {
+			return err
+		}
+		if changed {
+			pb.Fields["blocks"] = next
+		}
+	}
+	if raw, ok := pb.Fields["rows"]; ok {
+		next, changed, err := rewriteUIPageRows(raw, fn)
+		if err != nil {
+			return err
+		}
+		if changed {
+			pb.Fields["rows"] = next
+		}
+	}
 	return nil
+}
+
+func rewriteUIPageBlock(raw json.RawMessage, fn func(string, AssetKind) (string, error)) (json.RawMessage, bool, error) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return raw, false, nil
+	}
+	var kind string
+	if json.Unmarshal(obj["kind"], &kind) != nil {
+		return raw, false, nil
+	}
+	var changed bool
+	var err error
+	switch kind {
+	case "video", "image":
+		changed, err = rewriteMediaKind(obj, kind, fn)
+	case "before_after":
+		var c1, c2 bool
+		c1, err = rewriteObjectSrcField(obj, "before", fn)
+		if err == nil {
+			c2, err = rewriteObjectSrcField(obj, "after", fn)
+		}
+		changed = c1 || c2
+	case "change":
+		changed, err = rewriteMediaArrayField(obj, "media", fn)
+	default:
+		return raw, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+func rewriteUIPageRows(raw json.RawMessage, fn func(string, AssetKind) (string, error)) (json.RawMessage, bool, error) {
+	var scopes map[string]json.RawMessage
+	if json.Unmarshal(raw, &scopes) != nil {
+		return raw, false, nil
+	}
+	var changed bool
+	for _, k := range slices.Sorted(maps.Keys(scopes)) {
+		var scopeObj map[string]json.RawMessage
+		if json.Unmarshal(scopes[k], &scopeObj) != nil {
+			continue
+		}
+		prsRaw, ok := scopeObj["prs"]
+		if !ok {
+			continue
+		}
+		nextPRs, prsChanged, err := rewriteJSONArray(prsRaw, func(prRaw json.RawMessage) (json.RawMessage, bool, error) {
+			var prObj map[string]json.RawMessage
+			if json.Unmarshal(prRaw, &prObj) != nil {
+				return prRaw, false, nil
+			}
+			c, err := rewriteMediaArrayField(prObj, "media", fn)
+			if err != nil {
+				return nil, false, err
+			}
+			if !c {
+				return prRaw, false, nil
+			}
+			out, err := json.Marshal(prObj)
+			return out, true, err
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if prsChanged {
+			scopeObj["prs"] = nextPRs
+			out, err := json.Marshal(scopeObj)
+			if err != nil {
+				return nil, false, err
+			}
+			scopes[k] = out
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	out, err := json.Marshal(scopes)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+func rewriteMediaArrayField(obj map[string]json.RawMessage, key string, fn func(string, AssetKind) (string, error)) (bool, error) {
+	raw, ok := obj[key]
+	if !ok {
+		return false, nil
+	}
+	next, changed, err := rewriteJSONArray(raw, func(item json.RawMessage) (json.RawMessage, bool, error) {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(item, &m) != nil {
+			return item, false, nil
+		}
+		var kind string
+		if json.Unmarshal(m["kind"], &kind) != nil {
+			return item, false, nil
+		}
+		c, err := rewriteMediaKind(m, kind, fn)
+		if err != nil {
+			return nil, false, err
+		}
+		if !c {
+			return item, false, nil
+		}
+		out, err := json.Marshal(m)
+		return out, true, err
+	})
+	if err != nil {
+		return false, err
+	}
+	if !changed {
+		return false, nil
+	}
+	obj[key] = next
+	return true, nil
+}
+
+func rewriteMediaKind(obj map[string]json.RawMessage, kind string, fn func(string, AssetKind) (string, error)) (bool, error) {
+	switch kind {
+	case "video":
+		c1, err := rewriteStringField(obj, "src", AssetVideo, fn)
+		if err != nil {
+			return false, err
+		}
+		c2, err := rewriteStringField(obj, "poster", AssetImage, fn)
+		if err != nil {
+			return false, err
+		}
+		return c1 || c2, nil
+	case "image":
+		return rewriteStringField(obj, "src", AssetImage, fn)
+	default:
+		return false, nil
+	}
+}
+
+func rewriteObjectSrcField(obj map[string]json.RawMessage, key string, fn func(string, AssetKind) (string, error)) (bool, error) {
+	raw, ok := obj[key]
+	if !ok {
+		return false, nil
+	}
+	var inner map[string]json.RawMessage
+	if json.Unmarshal(raw, &inner) != nil {
+		return false, nil
+	}
+	changed, err := rewriteStringField(inner, "src", AssetImage, fn)
+	if err != nil || !changed {
+		return false, err
+	}
+	out, err := json.Marshal(inner)
+	if err != nil {
+		return false, err
+	}
+	obj[key] = out
+	return true, nil
+}
+
+func rewriteStringField(obj map[string]json.RawMessage, key string, kind AssetKind, fn func(string, AssetKind) (string, error)) (bool, error) {
+	raw, ok := obj[key]
+	if !ok {
+		return false, nil
+	}
+	var cur string
+	if json.Unmarshal(raw, &cur) != nil || cur == "" {
+		return false, nil
+	}
+	next, err := fn(cur, kind)
+	if err != nil {
+		return false, err
+	}
+	if next == cur {
+		return false, nil
+	}
+	out, err := json.Marshal(next)
+	if err != nil {
+		return false, err
+	}
+	obj[key] = out
+	return true, nil
+}
+
+func rewriteJSONArray(raw json.RawMessage, fn func(json.RawMessage) (json.RawMessage, bool, error)) (json.RawMessage, bool, error) {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return raw, false, nil
+	}
+	var changed bool
+	for i, item := range items {
+		next, c, err := fn(item)
+		if err != nil {
+			return nil, false, err
+		}
+		if c {
+			items[i] = next
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	out, err := json.Marshal(items)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
 }
 
 // Walk calls fn on b, then depth-first on each of its visuals and children.

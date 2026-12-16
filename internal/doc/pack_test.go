@@ -137,6 +137,101 @@ func TestPackBlockLeafOnly(t *testing.T) {
 	}
 }
 
+func TestUIPageMediaRewriteAndAssetRefs(t *testing.T) {
+	raw := `{
+		"id": "demo",
+		"type": "ui.page",
+		"title": "Demo",
+		"blocks": [
+			{"kind": "video", "src": "/tmp/demo.mp4", "poster": "/tmp/poster.png", "chapters": [{"at": 0, "label": "Start"}]},
+			{"kind": "image", "src": "/tmp/shot.png", "alt": "Shot"},
+			{"kind": "before_after", "before": {"src": "/tmp/before.png", "alt": "Before"}, "after": {"src": "/tmp/after.png", "alt": "After"}},
+			{"kind": "before_after", "before": "plain old", "after": "plain new"},
+			{"kind": "change", "title": "PR", "change": "C", "media": [
+				{"kind": "video", "src": "/tmp/pr.mp4", "poster": "/tmp/pr-poster.png"},
+				{"kind": "image", "src": "/tmp/pr-shot.png", "alt": "PR"}
+			]}
+		],
+		"rows": {
+			"s1": {
+				"prs": [
+					{"id": "1", "media": [{"kind": "video", "src": "/tmp/row.mp4", "poster": "/tmp/row-poster.png"}]}
+				]
+			}
+		}
+	}`
+	blk, err := doc.DecodeBlock(json.RawMessage(raw))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	type visit struct {
+		src  string
+		kind doc.AssetKind
+	}
+	var seen []visit
+	shas := map[string]string{
+		"/tmp/demo.mp4":       strings.Repeat("1", 64),
+		"/tmp/poster.png":     strings.Repeat("2", 64),
+		"/tmp/shot.png":       strings.Repeat("3", 64),
+		"/tmp/before.png":     strings.Repeat("4", 64),
+		"/tmp/after.png":      strings.Repeat("5", 64),
+		"/tmp/pr.mp4":         strings.Repeat("6", 64),
+		"/tmp/pr-poster.png":  strings.Repeat("7", 64),
+		"/tmp/pr-shot.png":    strings.Repeat("8", 64),
+		"/tmp/row.mp4":        strings.Repeat("9", 64),
+		"/tmp/row-poster.png": strings.Repeat("a", 64),
+	}
+	if err := doc.RewriteAssetSrcs(blk, func(src string, kind doc.AssetKind) (string, error) {
+		seen = append(seen, visit{src: src, kind: kind})
+		return "asset:" + shas[src], nil
+	}); err != nil {
+		t.Fatalf("RewriteAssetSrcs: %v", err)
+	}
+	wantSeen := []visit{
+		{"/tmp/demo.mp4", doc.AssetVideo},
+		{"/tmp/poster.png", doc.AssetImage},
+		{"/tmp/shot.png", doc.AssetImage},
+		{"/tmp/before.png", doc.AssetImage},
+		{"/tmp/after.png", doc.AssetImage},
+		{"/tmp/pr.mp4", doc.AssetVideo},
+		{"/tmp/pr-poster.png", doc.AssetImage},
+		{"/tmp/pr-shot.png", doc.AssetImage},
+		{"/tmp/row.mp4", doc.AssetVideo},
+		{"/tmp/row-poster.png", doc.AssetImage},
+	}
+	if !reflect.DeepEqual(seen, wantSeen) {
+		t.Fatalf("seen = %+v, want %+v", seen, wantSeen)
+	}
+
+	gotRefs := doc.AssetRefs(blk)
+	wantRefs := []string{
+		strings.Repeat("1", 64),
+		strings.Repeat("2", 64),
+		strings.Repeat("3", 64),
+		strings.Repeat("4", 64),
+		strings.Repeat("5", 64),
+		strings.Repeat("6", 64),
+		strings.Repeat("7", 64),
+		strings.Repeat("8", 64),
+		strings.Repeat("9", 64),
+		strings.Repeat("a", 64),
+	}
+	if !reflect.DeepEqual(gotRefs, wantRefs) {
+		t.Fatalf("AssetRefs = %v, want %v", gotRefs, wantRefs)
+	}
+
+	encoded, err := json.Marshal(blk)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"chapters":[{"at":0,"label":"Start"}]`) {
+		t.Fatalf("chapters lost during rewrite: %s", encoded)
+	}
+	if !strings.Contains(string(encoded), `"before":"plain old"`) {
+		t.Fatalf("text before_after altered: %s", encoded)
+	}
+}
+
 func TestValidatePackBlock(t *testing.T) {
 	packLeaf := `{"id":"p1","type":"example.callout","tone":"warn"}`
 	tests := []struct {
