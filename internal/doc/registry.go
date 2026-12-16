@@ -426,6 +426,8 @@ func rewriteUIPageBlock(raw json.RawMessage, fn func(string, AssetKind) (string,
 		changed = c1 || c2
 	case "change":
 		changed, err = rewriteMediaArrayField(obj, "media", fn)
+	case "path", "progress":
+		changed, err = rewriteStepsImageField(obj, "steps", fn)
 	default:
 		return raw, false, nil
 	}
@@ -493,6 +495,36 @@ func rewriteUIPageRows(raw json.RawMessage, fn func(string, AssetKind) (string, 
 		return nil, false, err
 	}
 	return out, true, nil
+}
+
+func rewriteStepsImageField(obj map[string]json.RawMessage, key string, fn func(string, AssetKind) (string, error)) (bool, error) {
+	raw, ok := obj[key]
+	if !ok {
+		return false, nil
+	}
+	next, changed, err := rewriteJSONArray(raw, func(item json.RawMessage) (json.RawMessage, bool, error) {
+		var step map[string]json.RawMessage
+		if json.Unmarshal(item, &step) != nil {
+			return item, false, nil
+		}
+		c, err := rewriteObjectSrcField(step, "image", fn)
+		if err != nil {
+			return nil, false, err
+		}
+		if !c {
+			return item, false, nil
+		}
+		out, err := json.Marshal(step)
+		return out, true, err
+	})
+	if err != nil {
+		return false, err
+	}
+	if !changed {
+		return false, nil
+	}
+	obj[key] = next
+	return true, nil
 }
 
 func rewriteMediaArrayField(obj map[string]json.RawMessage, key string, fn func(string, AssetKind) (string, error)) (bool, error) {

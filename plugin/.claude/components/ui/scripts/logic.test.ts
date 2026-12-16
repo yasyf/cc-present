@@ -177,6 +177,13 @@ describe('asset resolution', () => {
           { kind: 'image', src: `asset:${sha}`, alt: 'PR shot' },
         ],
       },
+      {
+        kind: 'path',
+        steps: [
+          { label: 'Plain step', text: 'Run check.' },
+          { label: 'Shot step', image: { src: `asset:${sha}`, alt: 'Step shot' } },
+        ],
+      },
     ];
     const resolved = resolveBlocksAssets(blocks, '?token=tok1');
     expect(resolved[0]).toEqual({
@@ -196,6 +203,13 @@ describe('asset resolution', () => {
       media: [
         { kind: 'video', src: `/assets/${sha}?token=tok1`, poster: `/assets/${sha2}?token=tok1` },
         { kind: 'image', src: `/assets/${sha}?token=tok1`, alt: 'PR shot' },
+      ],
+    });
+    expect(resolved[5]).toEqual({
+      kind: 'path',
+      steps: [
+        { label: 'Plain step', text: 'Run check.' },
+        { label: 'Shot step', image: { src: `/assets/${sha}?token=tok1`, alt: 'Step shot' } },
       ],
     });
 

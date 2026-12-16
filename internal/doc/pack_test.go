@@ -150,6 +150,10 @@ func TestUIPageMediaRewriteAndAssetRefs(t *testing.T) {
 			{"kind": "change", "title": "PR", "change": "C", "media": [
 				{"kind": "video", "src": "/tmp/pr.mp4", "poster": "/tmp/pr-poster.png"},
 				{"kind": "image", "src": "/tmp/pr-shot.png", "alt": "PR"}
+			]},
+			{"kind": "path", "title": "Steps", "steps": [
+				{"label": "Step 1", "text": "Plain step"},
+				{"label": "Step 2", "image": {"src": "/tmp/step.png", "alt": "Step shot"}}
 			]}
 		],
 		"rows": {
@@ -178,6 +182,7 @@ func TestUIPageMediaRewriteAndAssetRefs(t *testing.T) {
 		"/tmp/pr.mp4":         strings.Repeat("6", 64),
 		"/tmp/pr-poster.png":  strings.Repeat("7", 64),
 		"/tmp/pr-shot.png":    strings.Repeat("8", 64),
+		"/tmp/step.png":       strings.Repeat("b", 64),
 		"/tmp/row.mp4":        strings.Repeat("9", 64),
 		"/tmp/row-poster.png": strings.Repeat("a", 64),
 	}
@@ -196,6 +201,7 @@ func TestUIPageMediaRewriteAndAssetRefs(t *testing.T) {
 		{"/tmp/pr.mp4", doc.AssetVideo},
 		{"/tmp/pr-poster.png", doc.AssetImage},
 		{"/tmp/pr-shot.png", doc.AssetImage},
+		{"/tmp/step.png", doc.AssetImage},
 		{"/tmp/row.mp4", doc.AssetVideo},
 		{"/tmp/row-poster.png", doc.AssetImage},
 	}
@@ -213,6 +219,7 @@ func TestUIPageMediaRewriteAndAssetRefs(t *testing.T) {
 		strings.Repeat("6", 64),
 		strings.Repeat("7", 64),
 		strings.Repeat("8", 64),
+		strings.Repeat("b", 64),
 		strings.Repeat("9", 64),
 		strings.Repeat("a", 64),
 	}

@@ -274,6 +274,21 @@ export function resolveBlocksAssets(blocks: PageDoc['blocks'], search?: string):
         changed = true;
         return { ...block, media };
       }
+      case 'path':
+      case 'progress': {
+        if (!block.steps) return block;
+        let stepsChanged = false;
+        const steps = block.steps.map((step) => {
+          if (!step.image) return step;
+          const src = resolveAssetUrl(step.image.src, search);
+          if (src === step.image.src) return step;
+          stepsChanged = true;
+          return { ...step, image: { ...step.image, src } };
+        });
+        if (!stepsChanged) return block;
+        changed = true;
+        return { ...block, steps };
+      }
       default:
         return block;
     }
