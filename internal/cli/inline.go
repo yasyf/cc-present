@@ -141,3 +141,19 @@ func inlineImages(blocks []doc.Block, up uploader) error {
 	}
 	return nil
 }
+
+func validateLocalMedia(blocks []doc.Block) error {
+	var errs []error
+	for _, b := range blocks {
+		_ = doc.RewriteAssetSrcs(b, func(src string, kind doc.AssetKind) (string, error) {
+			if !isLocalSrc(src) {
+				return src, nil
+			}
+			if _, err := localUploader(src, kind); err != nil {
+				errs = append(errs, err)
+			}
+			return src, nil
+		})
+	}
+	return errors.Join(errs...)
+}

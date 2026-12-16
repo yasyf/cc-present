@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -35,6 +36,7 @@ const (
 	statusClosed = "closed"
 
 	displayPackPrefix = "display."
+	uiPageType        = "ui.page"
 
 	// channelConsumer is the stream-consumer name the channel server registers
 	// under; ChannelState keys presence to it.
@@ -111,6 +113,9 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 	})
 	s.Register(OpStart, func(hc ccd.HandlerCtx) ccd.Reply {
 		return handleStart(hc, loader.Settled(hc.Ctx), display, s.ChannelState)
+	})
+	s.Register(OpShow, func(hc ccd.HandlerCtx) ccd.Reply {
+		return handleShow(hc, loader.Settled(hc.Ctx), display, s.ChannelState)
 	})
 	s.Register(OpPush, func(hc ccd.HandlerCtx) ccd.Reply { return handlePush(hc, loader.Settled(hc.Ctx), display) })
 	s.Register(OpUpsertBlock, func(hc ccd.HandlerCtx) ccd.Reply { return handleUpsertBlock(hc, loader.Settled(hc.Ctx)) })
@@ -225,6 +230,175 @@ func handleStart(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc, chann
 	return ccd.Reply{OK: true, SubjectID: sub.ID, HTTPPort: hc.HTTPPort, Body: raw}
 }
 
+func handleShow(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc, channel func(ccd.HandlerCtx, string, string) ccd.ChannelState) ccd.Reply {
+	b := decodeBody(hc.Env.Body)
+	blk, err := doc.DecodeBlock(b.Block)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	pb, ok := blk.(*doc.PackBlock)
+	if !ok || pb.Type != uiPageType {
+		return errReply(fmt.Sprintf("show expects a %s block, got %q", uiPageType, blk.BlockType()))
+	}
+	if err := validateBlock(pb, pt); err != nil {
+		return errReply(err.Error())
+	}
+	standalone := standalonePageDoc(pb, b.Title)
+	if err := standalone.Validate(pt); err != nil {
+		return errReply(err.Error())
+	}
+	if b.New {
+		if cur, ok, err := hc.Subjects.Store.FindBySessionScope(hc.Ctx, hc.Window.Session, hc.Scope); err != nil {
+			return errReply(err.Error())
+		} else if ok && cur.Status != statusClosed {
+			return errReply(fmt.Sprintf("session %s already has open artifact %s (%s, subject %s); pass --replace to close it and start fresh",
+				hc.Window.Session, cur.Slug, artifactURL(hc.HTTPPort, cur.Slug), cur.ID))
+		}
+	}
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	fresh := b.New || b.Replace
+	if !fresh {
+		cur, ok, err := hc.Subjects.Find(hc.Ctx, hc.Window, hc.Scope)
+		switch {
+		case err != nil:
+			return errReply(err.Error())
+		case ok && cur.Status == statusClosed:
+			fresh = true
+		case ok:
+			if b.Named && cur.SessionID != hc.Window.Session {
+				return errReply(fmt.Sprintf("session %s has no artifact, and this window's artifact %s (subject %s) belongs to session %s; start will not rebind it, pass --new to start a fresh artifact for session %s",
+					hc.Window.Session, cur.Slug, cur.ID, cur.SessionID, hc.Window.Session))
+			}
+			return showOnOpen(hc, cur, pb, b.Block, standalone, b.Writer, display, channel)
+		}
+	}
+	if b.Replace {
+		if err := admitReplace(hc, b.Writer); err != nil {
+			return errReply(err.Error())
+		}
+	}
+	slug := slugify(standalone.Title) + "--" + randomHex(4)
+	sub, _, err := hc.Subjects.Start(hc.Ctx, hc.Window, hc.Scope, slug, lifecycle, fresh)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	raw, err := json.Marshal(standalone)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	rev, err := nextRevision(hc.Ctx, hc.DB, sub.ID)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	w := b.Writer
+	w.Rev = 0
+	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
+		SubjectID: sub.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
+		Payload: docReplacedPayload(raw, rev, nil, nil, w),
+	})
+	if err != nil {
+		return errReply(err.Error())
+	}
+	board, err := caughtUp(hc.Ctx, hc.DB, sub.ID)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	board.mu.Unlock()
+	return showReply(hc, sub, seq, display, channel)
+}
+
+func showOnOpen(hc ccd.HandlerCtx, cur subject.Subject, pb *doc.PackBlock, blockRaw json.RawMessage, standalone *doc.Doc, w Writer, display displayFunc, channel func(ccd.HandlerCtx, string, string) ccd.ChannelState) ccd.Reply {
+	board, err := caughtUp(hc.Ctx, hc.DB, cur.ID)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	defer board.mu.Unlock()
+	st := &board.st
+	if st.Doc != nil && len(st.Doc.Blocks) > 0 && !shownPage(st.Doc) {
+		if shown, onBoard := doc.Locate(st.Doc, pb.BlockID()); onBoard && shown.Visual() {
+			return errReply(pointingError(pb.BlockID(), shown).Error())
+		}
+		if err := upsertedDoc(st.Doc, pb, "").ValidateLayout(); err != nil {
+			return errReply(err.Error())
+		}
+		if err := w.admit(st, board.seq, st.UpsertTop(pb, "")); err != nil {
+			return errReply(err.Error())
+		}
+		seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
+			SubjectID: cur.ID, Origin: ccevent.OriginAgent, Type: EventBlockUpserted,
+			Payload: blockUpsertedPayload(blockRaw, "", w),
+		})
+		if err != nil {
+			return errReply(err.Error())
+		}
+		if err := board.catchUp(hc.Ctx, hc.DB, cur.ID); err != nil {
+			return errReply(err.Error())
+		}
+		return showReply(hc, cur, seq, display, channel)
+	}
+	if err := w.admit(st, board.seq); err != nil {
+		return errReply(err.Error())
+	}
+	raw, err := json.Marshal(standalone)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	rev, err := nextRevision(hc.Ctx, hc.DB, cur.ID)
+	if err != nil {
+		return errReply(err.Error())
+	}
+	seq, err := appendEvent(hc.Ctx, hc.Append, &ccevent.Event{
+		SubjectID: cur.ID, Origin: ccevent.OriginAgent, Type: EventDocReplaced,
+		Payload: docReplacedPayload(raw, rev, nil, nil, w),
+	})
+	if err != nil {
+		return errReply(err.Error())
+	}
+	if err := board.catchUp(hc.Ctx, hc.DB, cur.ID); err != nil {
+		return errReply(err.Error())
+	}
+	return showReply(hc, cur, seq, display, channel)
+}
+
+func showReply(hc ccd.HandlerCtx, sub subject.Subject, seq int64, display displayFunc, channel func(ccd.HandlerCtx, string, string) ccd.ChannelState) ccd.Reply {
+	res := result{
+		URL:          artifactURL(hc.HTTPPort, sub.Slug),
+		TailnetURLs:  display(hc.Ctx, sub.Slug, hc.HTTPPort),
+		Slug:         sub.Slug,
+		ChannelState: string(channel(hc, sub.ID, channelConsumer)),
+		Rev:          seq,
+	}
+	raw, _ := json.Marshal(res)
+	return ccd.Reply{OK: true, SubjectID: sub.ID, HTTPPort: hc.HTTPPort, Body: raw}
+}
+
+func standalonePageDoc(pb *doc.PackBlock, title string) *doc.Doc {
+	docTitle := title
+	if docTitle == "" {
+		_ = json.Unmarshal(pb.Fields["title"], &docTitle)
+	}
+	blk := clonePackBlock(pb)
+	if _, has := blk.Fields["headless"]; !has {
+		blk.Fields["headless"] = json.RawMessage("true")
+	}
+	presentation := "board"
+	return &doc.Doc{
+		Version:      1,
+		Title:        docTitle,
+		Presentation: &presentation,
+		Blocks:       []doc.Block{blk},
+	}
+}
+
+func clonePackBlock(pb *doc.PackBlock) *doc.PackBlock {
+	fields := make(map[string]json.RawMessage, len(pb.Fields)+1)
+	maps.Copy(fields, pb.Fields)
+	cp := *pb
+	cp.Fields = fields
+	return &cp
+}
+
 func resumeGuard(hc ccd.HandlerCtx, cur subject.Subject, named bool, seed *doc.Doc) error {
 	if named && cur.SessionID != hc.Window.Session {
 		return fmt.Errorf("session %s has no artifact, and this window's artifact %s (subject %s) belongs to session %s; start will not rebind it, pass --new to start a fresh artifact for session %s",
@@ -239,7 +413,7 @@ func resumeGuard(hc ccd.HandlerCtx, cur subject.Subject, named bool, seed *doc.D
 	}
 	defer board.mu.Unlock()
 	st := &board.st
-	if st.Doc == nil || len(st.Doc.Blocks) == 0 || displayPage(st.Doc) {
+	if st.Doc == nil || len(st.Doc.Blocks) == 0 || shownPage(st.Doc) {
 		return nil
 	}
 	return fmt.Errorf("refusing to replace artifact %s %q (subject %s, %d blocks) with a display page; pass --replace to close it and show this file in a fresh artifact",
@@ -248,6 +422,14 @@ func resumeGuard(hc ccd.HandlerCtx, cur subject.Subject, named bool, seed *doc.D
 
 func displayPage(d *doc.Doc) bool {
 	return d != nil && len(d.Blocks) == 1 && strings.HasPrefix(d.Blocks[0].BlockType(), displayPackPrefix)
+}
+
+func shownPage(d *doc.Doc) bool {
+	if d == nil || len(d.Blocks) != 1 {
+		return false
+	}
+	t := d.Blocks[0].BlockType()
+	return strings.HasPrefix(t, displayPackPrefix) || (t == uiPageType && d.Submit == nil)
 }
 
 // handlePush validates the document, then replaces it with an incremented
@@ -277,6 +459,9 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 		return nil, 0, err
 	}
 	gate.touching, gate.withdrawn = board.touching, board.withdrawn
+	if displayPage(d) && shownPage(st.Doc) {
+		gate.touches = touches{}
+	}
 	raw, warnings, err := gate.admitDoc(d, raw)
 	if err != nil {
 		return nil, 0, err
