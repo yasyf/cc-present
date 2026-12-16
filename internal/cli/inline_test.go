@@ -179,10 +179,9 @@ func writeMediaFile(t *testing.T, name string, content []byte) string {
 }
 
 func testMP4Bytes(tail []byte) []byte {
-	head := []byte{
+	return append([]byte{
 		0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x02, 0x00, 'm', 'p', '4', '1',
-	}
-	return append(head, tail...)
+	}, tail...)
 }
 
 func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
