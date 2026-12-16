@@ -62,6 +62,7 @@
           "type": "string",
           "enum": [
             "plain",
+            "info",
             "good",
             "warn",
             "bad"
@@ -637,11 +638,15 @@
         "state": {
           "type": "string",
           "enum": [
+            "todo",
+            "pending",
             "working",
             "waiting",
             "blocked",
             "failed",
-            "done"
+            "done",
+            "skipped",
+            "stopped"
           ]
         },
         "done": {
@@ -676,6 +681,7 @@
               "type": "string",
               "enum": [
                 "plain",
+                "info",
                 "good",
                 "warn",
                 "bad"
@@ -710,6 +716,7 @@
               "type": "string",
               "enum": [
                 "plain",
+                "info",
                 "good",
                 "warn",
                 "bad"
@@ -734,11 +741,15 @@
         "state": {
           "type": "string",
           "enum": [
+            "todo",
+            "pending",
             "working",
             "waiting",
             "blocked",
             "failed",
-            "done"
+            "done",
+            "skipped",
+            "stopped"
           ]
         },
         "text": {
@@ -762,11 +773,14 @@
         "state": {
           "type": "string",
           "enum": [
+            "todo",
+            "pending",
             "working",
             "waiting",
             "blocked",
             "failed",
             "done",
+            "skipped",
             "stopped"
           ]
         },
@@ -812,6 +826,7 @@
           "type": "string",
           "enum": [
             "plain",
+            "info",
             "good",
             "warn",
             "bad"
@@ -1388,6 +1403,7 @@
             "approved",
             "changes",
             "stale",
+            "pending",
             "none"
           ]
         },
@@ -1652,6 +1668,7 @@
               "type": "string",
               "enum": [
                 "plain",
+                "info",
                 "good",
                 "warn",
                 "bad"
@@ -1980,11 +1997,15 @@
             "state": {
               "type": "string",
               "enum": [
+                "todo",
+                "pending",
                 "working",
                 "waiting",
                 "blocked",
                 "failed",
-                "done"
+                "done",
+                "skipped",
+                "stopped"
               ]
             },
             "items": {
@@ -2106,6 +2127,7 @@
               "type": "string",
               "enum": [
                 "plain",
+                "info",
                 "good",
                 "warn",
                 "bad"
