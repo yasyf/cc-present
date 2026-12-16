@@ -11,6 +11,8 @@ import {
   PAGE_EVENTS,
   parsePageEvent,
   reduceInteraction,
+  resolveBlocksAssets,
+  resolveRowsAssets,
   upsertVisual,
 } from './logic';
 import type { PageInteraction, Visual } from './logic';
@@ -35,7 +37,7 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
   const doc = useMemo<PageDoc>(
     () => ({
       title: b.title,
-      blocks: b.blocks,
+      blocks: resolveBlocksAssets(b.blocks),
       ...(b.summary !== undefined ? { summary: b.summary } : {}),
       ...(b.glance !== undefined ? { glance: b.glance } : {}),
     }),
@@ -43,7 +45,7 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
   );
 
   const effectiveRows = useMemo<RowsMap>(
-    () => (b.rows ? applyAnswersToRows(b.rows, current?.answers) : EMPTY_ROWS),
+    () => (b.rows ? applyAnswersToRows(resolveRowsAssets(b.rows), current?.answers) : EMPTY_ROWS),
     [b.rows, current?.answers],
   );
 

@@ -1,4 +1,4 @@
-import type { AnswerPick, CcPageEvent, CcPageEventDetail, DecisionRow, PrRow, RowsMap, ScopeRows } from 'cc-ui';
+import type { AnswerPick, CcPageEvent, CcPageEventDetail, DecisionRow, PageDoc, PrMediaItem, PrRow, RowsMap, ScopeRows } from 'cc-ui';
 
 export const PAGE_EVENTS = ['cc-answer', 'cc-answers', 'cc-ask', 'cc-input'] as const;
 
@@ -200,4 +200,116 @@ export function upsertVisual(list: Visual[], next: Visual): Visual[] {
 export function liveVisuals(list: Visual[], isLive: (v: Visual) => boolean): Visual[] {
   const kept = list.filter(isLive);
   return kept.length === list.length ? list : kept;
+}
+
+export function resolveAssetUrl(src: string, search?: string): string {
+  if (!src.startsWith('asset:')) return src;
+  const path = `/assets/${src.slice('asset:'.length)}`;
+  const raw = search ?? (typeof window === 'undefined' ? '' : window.location.search);
+  const token = new URLSearchParams(raw).get('token');
+  return token ? `${path}?token=${encodeURIComponent(token)}` : path;
+}
+
+function resolveMediaItem(item: PrMediaItem, search?: string): PrMediaItem {
+  if (item.kind === 'video') {
+    const src = resolveAssetUrl(item.src, search);
+    const poster = item.poster ? resolveAssetUrl(item.poster, search) : item.poster;
+    if (src === item.src && poster === item.poster) return item;
+    return { ...item, src, ...(poster !== undefined ? { poster } : {}) };
+  }
+  const src = resolveAssetUrl(item.src, search);
+  return src === item.src ? item : { ...item, src };
+}
+
+function resolveMediaList(items: PrMediaItem[], search?: string): PrMediaItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    const resolved = resolveMediaItem(item, search);
+    if (resolved !== item) changed = true;
+    return resolved;
+  });
+  return changed ? next : items;
+}
+
+export function resolveBlocksAssets(blocks: PageDoc['blocks'], search?: string): PageDoc['blocks'] {
+  let changed = false;
+  const next = blocks.map((block) => {
+    switch (block.kind) {
+      case 'video': {
+        const src = resolveAssetUrl(block.src, search);
+        const poster = block.poster ? resolveAssetUrl(block.poster, search) : block.poster;
+        if (src === block.src && poster === block.poster) return block;
+        changed = true;
+        return { ...block, src, ...(poster !== undefined ? { poster } : {}) };
+      }
+      case 'image': {
+        const src = resolveAssetUrl(block.src, search);
+        if (src === block.src) return block;
+        changed = true;
+        return { ...block, src };
+      }
+      case 'before_after': {
+        const before =
+          typeof block.before === 'string'
+            ? block.before
+            : (() => {
+                const src = resolveAssetUrl(block.before.src, search);
+                return src === block.before.src ? block.before : { ...block.before, src };
+              })();
+        const after =
+          typeof block.after === 'string'
+            ? block.after
+            : (() => {
+                const src = resolveAssetUrl(block.after.src, search);
+                return src === block.after.src ? block.after : { ...block.after, src };
+              })();
+        if (before === block.before && after === block.after) return block;
+        changed = true;
+        return { ...block, before, after };
+      }
+      case 'change': {
+        if (!block.media) return block;
+        const media = resolveMediaList(block.media, search);
+        if (media === block.media) return block;
+        changed = true;
+        return { ...block, media };
+      }
+      default:
+        return block;
+    }
+  });
+  return changed ? next : blocks;
+}
+
+type PrRowWithMedia = PrRow & { media?: PrMediaItem[] };
+
+function resolvePrRowsAssets(rows: PrRow[] | undefined, search?: string): PrRow[] | undefined {
+  if (!rows) return undefined;
+  let changed = false;
+  const next = rows.map((row) => {
+    const withMedia = row as PrRowWithMedia;
+    if (!Array.isArray(withMedia.media)) return row;
+    const media = resolveMediaList(withMedia.media, search);
+    if (media === withMedia.media) return row;
+    changed = true;
+    return { ...row, media };
+  });
+  return changed ? next : rows;
+}
+
+export function resolveRowsAssets(rows: RowsMap, search?: string): RowsMap {
+  let changed = false;
+  const out: RowsMap = {};
+  for (const [scope, data] of Object.entries(rows)) {
+    const prs = resolvePrRowsAssets(data.prs, search);
+    if (prs !== data.prs) {
+      changed = true;
+      const copy: ScopeRows = { ...data };
+      if (prs) copy.prs = prs;
+      out[scope] = copy;
+    } else {
+      out[scope] = data;
+    }
+  }
+  return changed ? out : rows;
 }

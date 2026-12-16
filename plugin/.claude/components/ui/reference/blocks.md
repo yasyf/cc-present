@@ -31,6 +31,24 @@ interactive map, or Mermaid or DOT `source` with `format` (`mermaid`, the
 default, or `dot`). The board draws Mermaid source with the same renderer as
 its own `diagram` block; DOT source shows as a code block.
 
+### Local media
+
+Local file paths in `video` (`src`, `poster`), `image` (`src`), `before_after`
+image pairs (`before.src`, `after.src`), `change.media`, and `rows.*.prs[].media`
+are read by `push`, `update-block`, and `start --doc`, stored content-addressed
+on the daemon, and rewritten to `asset:<sha256>`. The pack resolves `asset:`
+refs to `/assets/<sha256>` at render time and preserves the page `?token=` off
+loopback.
+
+- **Caps:** 5 MiB for images; 50 MiB for video (`video/*`, including MP4, M4V,
+  QuickTime, and WebM). The daemon serves stored assets with byte-range
+  requests (`Accept-Ranges: bytes` / `206 Partial Content`) so video seeking
+  works.
+- **Validation:** `push --dry-run` checks missing files, size caps, and sniffed
+  media types the same way it does for built-in `image` blocks.
+- **Passthrough:** `https://`, `http://`, `asset:`, and `data:` URLs are left
+  as written.
+
 ```json
 {
   "id": "rollout-page",

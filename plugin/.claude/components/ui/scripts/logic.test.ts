@@ -1,10 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { validate as validateArch } from 'cc-ui/arch-map';
-import type { RowsMap } from 'cc-ui';
+import type { PageDoc, PrRow, RowsMap } from 'cc-ui';
 import ccUiSchema from 'cc-ui/schema';
 import example from '../examples/page.json';
 import packSchema from '../schema/page.json';
-import { applyAnswersToRows, isDuplicateInput, liveVisuals, parsePageEvent, reduceInteraction, upsertVisual } from '../src/logic';
+import {
+  applyAnswersToRows,
+  isDuplicateInput,
+  liveVisuals,
+  parsePageEvent,
+  reduceInteraction,
+  resolveAssetUrl,
+  resolveBlocksAssets,
+  resolveRowsAssets,
+  upsertVisual,
+} from '../src/logic';
 import type { Visual } from '../src/logic';
 
 describe('parsePageEvent', () => {
@@ -135,6 +145,78 @@ describe('visuals', () => {
     ];
     expect(liveVisuals(list, () => true)).toBe(list);
     expect(liveVisuals(list, (v) => v.host === live).map((v) => v.key)).toEqual(['k1']);
+  });
+});
+
+describe('asset resolution', () => {
+  const sha = 'a'.repeat(64);
+  const sha2 = 'b'.repeat(64);
+
+  test('resolveAssetUrl rewrites asset: refs on loopback and preserves page token off-loopback', () => {
+    expect(resolveAssetUrl(`asset:${sha}`, '')).toBe(`/assets/${sha}`);
+    expect(resolveAssetUrl(`asset:${sha}`, '?token=deadbeef')).toBe(`/assets/${sha}?token=deadbeef`);
+    expect(resolveAssetUrl(`asset:${sha}`, '?block=b1&token=a%20b')).toBe(`/assets/${sha}?token=a%20b`);
+    expect(resolveAssetUrl('https://example.com/demo.mp4', '?token=deadbeef')).toBe('https://example.com/demo.mp4');
+    expect(resolveAssetUrl('data:image/png;base64,AAAA', '?token=deadbeef')).toBe('data:image/png;base64,AAAA');
+  });
+
+  test('resolveBlocksAssets resolves video, image, before_after image pair, and change media', () => {
+    const blocks: PageDoc['blocks'] = [
+      { kind: 'video', src: `asset:${sha}`, poster: `asset:${sha2}` },
+      { kind: 'image', src: `asset:${sha}`, alt: 'Shot' },
+      {
+        kind: 'before_after',
+        before: { src: `asset:${sha}`, alt: 'Before' },
+        after: { src: `asset:${sha2}`, alt: 'After' },
+      },
+      { kind: 'before_after', before: 'old text', after: 'new text' },
+      {
+        kind: 'change',
+        media: [
+          { kind: 'video', src: `asset:${sha}`, poster: `asset:${sha2}` },
+          { kind: 'image', src: `asset:${sha}`, alt: 'PR shot' },
+        ],
+      },
+    ];
+    const resolved = resolveBlocksAssets(blocks, '?token=tok1');
+    expect(resolved[0]).toEqual({
+      kind: 'video',
+      src: `/assets/${sha}?token=tok1`,
+      poster: `/assets/${sha2}?token=tok1`,
+    });
+    expect(resolved[1]).toEqual({ kind: 'image', src: `/assets/${sha}?token=tok1`, alt: 'Shot' });
+    expect(resolved[2]).toEqual({
+      kind: 'before_after',
+      before: { src: `/assets/${sha}?token=tok1`, alt: 'Before' },
+      after: { src: `/assets/${sha2}?token=tok1`, alt: 'After' },
+    });
+    expect(resolved[3]).toBe(blocks[3]);
+    expect(resolved[4]).toEqual({
+      kind: 'change',
+      media: [
+        { kind: 'video', src: `/assets/${sha}?token=tok1`, poster: `/assets/${sha2}?token=tok1` },
+        { kind: 'image', src: `/assets/${sha}?token=tok1`, alt: 'PR shot' },
+      ],
+    });
+
+    const unchanged: PageDoc['blocks'] = [{ kind: 'image', src: 'https://example.com/a.png', alt: 'A' }];
+    expect(resolveBlocksAssets(unchanged, '')).toBe(unchanged);
+  });
+
+  test('resolveRowsAssets resolves asset: media inside PR rows', () => {
+    const pr = {
+      id: 'p1',
+      title: 'PR 1',
+      media: [{ kind: 'video', src: `asset:${sha}`, poster: `asset:${sha2}` }],
+    } as PrRow;
+    const rows: RowsMap = { all: { prs: [pr] } };
+    const resolved = resolveRowsAssets(rows, '?token=t9');
+    expect((resolved.all?.prs?.[0] as { media?: unknown })?.media).toEqual([
+      { kind: 'video', src: `/assets/${sha}?token=t9`, poster: `/assets/${sha2}?token=t9` },
+    ]);
+
+    const plain: RowsMap = { all: { prs: [{ id: 'p2', title: 'PR 2' }] } };
+    expect(resolveRowsAssets(plain, '')).toBe(plain);
   });
 });
 
