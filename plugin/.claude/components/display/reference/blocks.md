@@ -15,8 +15,9 @@ cc-present show flow.svg --height 480      # display.artifact, kind svg
 cc-present show notes.md --title "Why"     # display.page
 ```
 
-`show` resumes this window's artifact and replaces its document, like
-`cc-present start --doc`. Pass `--new` to open a fresh artifact instead.
+`show` replaces an open display page or shown cc-ui page in place, and refuses
+to replace a decision board. Pass `--new` to open a fresh artifact or
+`--replace` to close the open one first.
 
 ## display.page
 
