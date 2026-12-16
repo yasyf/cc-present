@@ -131,12 +131,21 @@ export function Page({ block, value, submit, disabled }: PackComponentProps) {
       submitRef.current(next);
     };
 
+    const onOpen = (event: Event) => {
+      const route = (event as CustomEvent<{ route?: unknown }>).detail?.route;
+      if (typeof route === 'string' && route.startsWith('https://')) {
+        window.open(route, '_blank', 'noopener,noreferrer');
+      }
+    };
+
     for (const name of PAGE_EVENTS) el.addEventListener(name, onEvent);
+    el.addEventListener('cc-open', onOpen);
     host.replaceChildren(el);
     elRef.current = el;
 
     return () => {
       for (const name of PAGE_EVENTS) el.removeEventListener(name, onEvent);
+      el.removeEventListener('cc-open', onOpen);
       el.remove();
       for (const s of slots.values()) s.host.remove();
       slots.clear();

@@ -322,6 +322,8 @@ func TestUiPackSchemas(t *testing.T) {
 		{"page options", `{"id":"p","type":"ui.page","title":"Rollout","blocks":[{"kind":"options","card":"rollout","options":[{"label":"Canary"},{"label":"Full"}]}]}`, true},
 		{"page rows and headless", `{"id":"p","type":"ui.page","title":"Queue","headless":true,"rows":{"all":{"decisions":[]}},"blocks":[{"kind":"cards","scope":"all"}]}`, true},
 		{"page mermaid diagram", `{"id":"p","type":"ui.page","title":"Flow","blocks":[{"kind":"diagram","source":"flowchart LR\n  a --> b"}]}`, true},
+		{"page video block", `{"id":"p","type":"ui.page","title":"Demo","blocks":[{"kind":"video","src":"https://cdn.example.com/demo.webm"}]}`, true},
+		{"page extended change card", `{"id":"p","type":"ui.page","title":"PR","blocks":[{"kind":"change","number":41,"repo":"acme/app","media":[{"kind":"video","src":"https://cdn.example.com/demo.webm"}],"diagrams":[{"format":"mermaid","source":"graph LR\n  A-->B"}]}]}`, true},
 		{"page removed waits kind", `{"id":"p","type":"ui.page","title":"Queue","blocks":[{"kind":"waits","scope":"all"}]}`, false},
 		{"page removed visual kind", `{"id":"p","type":"ui.page","title":"Flow","blocks":[{"kind":"visual","source":"flowchart LR"}]}`, false},
 		{"page missing blocks", `{"id":"p","type":"ui.page","title":"Empty"}`, false},
