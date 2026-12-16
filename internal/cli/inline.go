@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,46 +16,70 @@ import (
 	"github.com/yasyf/cc-present/internal/doc"
 )
 
-// uploader turns a local image file path into an asset:<sha256> reference.
-type uploader func(path string) (string, error)
+type uploader func(path string, kind doc.AssetKind) (string, error)
 
-// isLocalSrc reports whether an image src names a local file to inline, as
-// opposed to an already-resolved https:, asset:, or data: reference.
 func isLocalSrc(src string) bool {
 	return !strings.HasPrefix(src, "https://") &&
+		!strings.HasPrefix(src, "http://") &&
 		!strings.HasPrefix(src, "asset:") &&
 		!strings.HasPrefix(src, "data:")
 }
 
-// readImageFile reads a local image, failing loudly when it is missing, past
-// the asset cap, or does not sniff as an image.
-func readImageFile(path string) ([]byte, error) {
-	//nolint:gosec // G304: reading the local image the document references is the inliner's purpose.
-	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, fmt.Errorf("image %q not found", path)
+func assetSpec(kind doc.AssetKind) (label, prefix string, limit int64) {
+	if kind == doc.AssetVideo {
+		return "video", "video/", assets.MaxVideoBytes
 	}
-	if err != nil {
-		return nil, fmt.Errorf("read image %q: %w", path, err)
-	}
-	if len(b) > assets.MaxBytes {
-		return nil, fmt.Errorf("image %q is %d bytes, exceeds %d", path, len(b), assets.MaxBytes)
-	}
-	if ct := http.DetectContentType(b); !strings.HasPrefix(ct, "image/") {
-		return nil, fmt.Errorf("image %q sniffs as %s, not an image", path, ct)
-	}
-	return b, nil
+	return "image", "image/", assets.MaxBytes
 }
 
-// httpUploader stores each image on the daemon's asset endpoint and returns its
-// asset:<sha256> reference.
+func openMediaFile(path string, kind doc.AssetKind) (*os.File, int64, error) {
+	label, prefix, limit := assetSpec(kind)
+	//nolint:gosec // G304: reading the local media the document references is the inliner's purpose.
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0, fmt.Errorf("%s %q not found", label, path)
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %s %q: %w", label, path, err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("stat %s %q: %w", label, path, err)
+	}
+	if info.Size() > limit {
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("%s %q is %d bytes, exceeds %d", label, path, info.Size(), limit)
+	}
+	var head [512]byte
+	n, err := io.ReadFull(f, head[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("read %s %q: %w", label, path, err)
+	}
+	if ct := assets.Sniff(head[:n]); !strings.HasPrefix(ct, prefix) {
+		_ = f.Close()
+		article := "an image"
+		if kind == doc.AssetVideo {
+			article = "a video"
+		}
+		return nil, 0, fmt.Errorf("%s %q sniffs as %s, not %s", label, path, ct, article)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("seek %s %q: %w", label, path, err)
+	}
+	return f, limit, nil
+}
+
 func httpUploader(port int) uploader {
-	return func(path string) (string, error) {
-		b, err := readImageFile(path)
+	return func(path string, kind doc.AssetKind) (string, error) {
+		f, _, err := openMediaFile(path, kind)
 		if err != nil {
 			return "", err
 		}
-		sha, err := postAsset(port, b, "application/octet-stream")
+		defer func() { _ = f.Close() }()
+		sha, err := postAssetReader(port, f, "application/octet-stream")
 		if err != nil {
 			return "", fmt.Errorf("upload %q: %w", path, err)
 		}
@@ -60,9 +87,12 @@ func httpUploader(port int) uploader {
 	}
 }
 
-// postAsset stores b on the daemon's asset endpoint and returns its sha256.
 func postAsset(port int, b []byte, contentType string) (string, error) {
-	resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d/api/assets", port), contentType, bytes.NewReader(b))
+	return postAssetReader(port, bytes.NewReader(b), contentType)
+}
+
+func postAssetReader(port int, body io.Reader, contentType string) (string, error) {
+	resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d/api/assets", port), contentType, body)
 	if err != nil {
 		return "", err
 	}
@@ -80,26 +110,31 @@ func postAsset(port int, b []byte, contentType string) (string, error) {
 	return out.Sha, nil
 }
 
-// localUploader content-addresses each image without contacting the daemon, for
-// dry-run validation.
-func localUploader(path string) (string, error) {
-	b, err := readImageFile(path)
+func localUploader(path string, kind doc.AssetKind) (string, error) {
+	f, limit, err := openMediaFile(path, kind)
 	if err != nil {
 		return "", err
 	}
-	return "asset:" + assets.SHA(b), nil
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, limit+1))
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", path, err)
+	}
+	if n > limit {
+		label, _, _ := assetSpec(kind)
+		return "", fmt.Errorf("%s %q exceeds %d bytes", label, path, limit)
+	}
+	return "asset:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// inlineImages rewrites every image block with a local-file src to its
-// asset:<sha256> reference, recursing one level into cards. Image bytes are read
-// and stored through up before the document is validated or appended.
 func inlineImages(blocks []doc.Block, up uploader) error {
 	for _, b := range blocks {
-		if err := doc.RewriteAssetSrcs(b, func(src string) (string, error) {
+		if err := doc.RewriteAssetSrcs(b, func(src string, kind doc.AssetKind) (string, error) {
 			if !isLocalSrc(src) {
 				return src, nil
 			}
-			return up(src)
+			return up(src, kind)
 		}); err != nil {
 			return err
 		}

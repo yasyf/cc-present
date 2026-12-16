@@ -52,7 +52,7 @@ func TestInlineImagesLeavesResolvedSrc(t *testing.T) {
 		"data:image/png;base64,AAAA",
 	} {
 		blk := imageBlock(t, src)
-		if err := inlineImages([]doc.Block{blk}, func(string) (string, error) {
+		if err := inlineImages([]doc.Block{blk}, func(string, doc.AssetKind) (string, error) {
 			t.Fatal("uploader called for a resolved src")
 			return "", nil
 		}); err != nil {
@@ -166,5 +166,164 @@ func TestInlineImagesRewritesPRAndPRGroupsPostersOnly(t *testing.T) {
 	rows := pgBlk.(*doc.PRGroups).Groups[0].PRs
 	if rows[0].Poster != want || rows[0].Video != video || rows[1].Poster != "" {
 		t.Fatalf("rows = %+v, want row 0 poster inlined and row 1 untouched", rows)
+	}
+}
+
+func writeMediaFile(t *testing.T, name string, content []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func testMP4Bytes(tail []byte) []byte {
+	return append([]byte{
+		0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x02, 0x00, 'm', 'p', '4', '1',
+	}, tail...)
+}
+
+func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
+	mp4 := testMP4Bytes(bytes.Repeat([]byte{7}, 64))
+	poster := append([]byte("\x89PNG\r\n\x1a\n"), []byte("poster")...)
+	shot := append([]byte("\x89PNG\r\n\x1a\n"), []byte("shot")...)
+	before := append([]byte("\x89PNG\r\n\x1a\n"), []byte("before")...)
+	after := append([]byte("\x89PNG\r\n\x1a\n"), []byte("after")...)
+
+	mp4Path := writeMediaFile(t, "demo.mp4", mp4)
+	posterPath := writeMediaFile(t, "poster.png", poster)
+	shotPath := writeMediaFile(t, "shot.png", shot)
+	beforePath := writeMediaFile(t, "before.png", before)
+	afterPath := writeMediaFile(t, "after.png", after)
+
+	raw := fmt.Sprintf(`{
+		"id": "p1",
+		"type": "ui.page",
+		"title": "Demo",
+		"blocks": [
+			{"kind": "video", "src": %q, "poster": %q},
+			{"kind": "video", "src": "https://cdn.example.com/clip.mp4"},
+			{"kind": "image", "src": %q, "alt": "Shot"},
+			{"kind": "before_after", "before": {"src": %q, "alt": "Before"}, "after": {"src": %q, "alt": "After"}}
+		]
+	}`, mp4Path, posterPath, shotPath, beforePath, afterPath)
+
+	blk, err := doc.DecodeBlock(json.RawMessage(raw))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if err := inlineImages([]doc.Block{blk}, localUploader); err != nil {
+		t.Fatalf("inline: %v", err)
+	}
+
+	var out struct {
+		Blocks []json.RawMessage `json:"blocks"`
+	}
+	encoded, err := json.Marshal(blk)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(encoded, &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(out.Blocks) != 4 {
+		t.Fatalf("blocks count = %d, want 4", len(out.Blocks))
+	}
+	body := string(encoded)
+	for _, want := range []string{
+		"asset:" + assets.SHA(mp4),
+		"asset:" + assets.SHA(poster),
+		"asset:" + assets.SHA(shot),
+		"asset:" + assets.SHA(before),
+		"asset:" + assets.SHA(after),
+		"https://cdn.example.com/clip.mp4",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("rewritten ui.page missing %q: %s", want, body)
+		}
+	}
+}
+
+type allowAllPacks struct{}
+
+func (allowAllPacks) ValidateBlock(string, json.RawMessage) error { return nil }
+
+func (allowAllPacks) Interactive(string) bool { return false }
+
+func TestDryRunUIPageMediaFailures(t *testing.T) {
+	pngPath := writeMediaFile(t, "pic.png", []byte("\x89PNG\r\n\x1a\nQ"))
+	mp4Path := writeMediaFile(t, "demo.mp4", testMP4Bytes([]byte("payload")))
+
+	bigImage := writeMediaFile(t, "big.png", []byte("\x89PNG\r\n\x1a\n"))
+	if err := os.Truncate(bigImage, assets.MaxBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	bigVideo := writeMediaFile(t, "big.mp4", testMP4Bytes(nil))
+	if err := os.Truncate(bigVideo, assets.MaxVideoBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	mediumVideo := writeMediaFile(t, "med.mp4", testMP4Bytes(nil))
+	if err := os.Truncate(mediumVideo, assets.MaxBytes+1024); err != nil {
+		t.Fatal(err)
+	}
+
+	pageDoc := func(blocks string) *doc.Doc {
+		return mustDoc(t, fmt.Sprintf(`{"version":1,"title":"T","blocks":[{"id":"p1","type":"ui.page","title":"Demo","blocks":[%s]}]}`, blocks))
+	}
+
+	tests := []struct {
+		name    string
+		blocks  string
+		wantSub string
+	}{
+		{
+			name:    "missing video",
+			blocks:  fmt.Sprintf(`{"kind":"video","src":%q}`, filepath.Join(t.TempDir(), "missing.mp4")),
+			wantSub: "not found",
+		},
+		{
+			name:    "missing image",
+			blocks:  fmt.Sprintf(`{"kind":"image","src":%q,"alt":"x"}`, filepath.Join(t.TempDir(), "missing.png")),
+			wantSub: "not found",
+		},
+		{
+			name:    "missing before_after image",
+			blocks:  fmt.Sprintf(`{"kind":"before_after","before":{"src":%q,"alt":"a"},"after":{"src":%q,"alt":"b"}}`, pngPath, filepath.Join(t.TempDir(), "absent.png")),
+			wantSub: "not found",
+		},
+		{
+			name:    "oversized image",
+			blocks:  fmt.Sprintf(`{"kind":"image","src":%q,"alt":"x"}`, bigImage),
+			wantSub: "exceeds",
+		},
+		{
+			name:    "oversized video",
+			blocks:  fmt.Sprintf(`{"kind":"video","src":%q}`, bigVideo),
+			wantSub: "exceeds",
+		},
+		{
+			name:    "wrong type for video",
+			blocks:  fmt.Sprintf(`{"kind":"video","src":%q}`, pngPath),
+			wantSub: "not a video",
+		},
+		{
+			name:    "wrong type for image",
+			blocks:  fmt.Sprintf(`{"kind":"image","src":%q,"alt":"x"}`, mp4Path),
+			wantSub: "not an image",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg, ok := dryRunReport(t.Context(), pageDoc(tt.blocks), allowAllPacks{}, "")
+			if ok || !strings.Contains(msg, tt.wantSub) {
+				t.Fatalf("dryRunReport = (%q, %v), want substring %q and ok=false", msg, ok, tt.wantSub)
+			}
+		})
+	}
+
+	okDoc := pageDoc(fmt.Sprintf(`{"kind":"video","src":%q,"poster":%q}`, mediumVideo, pngPath))
+	if msg, ok := dryRunReport(t.Context(), okDoc, allowAllPacks{}, ""); !ok {
+		t.Fatalf("dryRunReport 5 MiB+ video = (%q, false), want ok", msg)
 	}
 }

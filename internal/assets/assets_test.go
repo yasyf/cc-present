@@ -3,6 +3,7 @@ package assets
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,5 +225,103 @@ func TestSweep(t *testing.T) {
 				t.Fatalf("%s exists=%v, want %v", tc.name, exists, tc.wantExists)
 			}
 		})
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func makeFTYP(major string, compat ...string) []byte {
+	buf := make([]byte, 0, 16+len(compat)*4)
+	buf = append(buf, 0, 0, 0, 0, 'f', 't', 'y', 'p')
+	buf = append(buf, major...)
+	buf = append(buf, 0, 0, 0, 0)
+	for _, b := range compat {
+		buf = append(buf, b...)
+	}
+	var n byte
+	for range buf {
+		n++
+	}
+	buf[3] = n
+	return buf
+}
+
+func TestVideoPutGetOpenAndSniff(t *testing.T) {
+	s := newTestStore(t, t.TempDir())
+	tests := []struct {
+		name   string
+		bytes  []byte
+		wantCT string
+	}{
+		{"mp4 mp42", append(makeFTYP("isom", "iso2", "mp41"), bytes.Repeat([]byte{0}, 32)...), "video/mp4"},
+		{"mp4 isom only", append(makeFTYP("isom", "iso2", "avc1"), bytes.Repeat([]byte{0}, 32)...), "video/mp4"},
+		{"m4v", append(makeFTYP("M4V ", "isom"), bytes.Repeat([]byte{0}, 32)...), "video/mp4"},
+		{"quicktime", append(makeFTYP("qt  ", "qt  "), bytes.Repeat([]byte{0}, 32)...), "video/quicktime"},
+		{"webm", append([]byte{0x1a, 0x45, 0xdf, 0xa3}, bytes.Repeat([]byte{0}, 32)...), "video/webm"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sha, err := s.Put(tt.bytes)
+			if err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			got, ct, err := s.Get(sha)
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			if ct != tt.wantCT || !bytes.Equal(got, tt.bytes) {
+				t.Fatalf("Get = (%d bytes, %q), want (%d bytes, %q)", len(got), ct, len(tt.bytes), tt.wantCT)
+			}
+			f, openCT, err := s.Open(sha)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer func() { _ = f.Close() }()
+			openBytes, err := io.ReadAll(f)
+			if err != nil {
+				t.Fatalf("ReadAll: %v", err)
+			}
+			if openCT != tt.wantCT || !bytes.Equal(openBytes, tt.bytes) {
+				t.Fatalf("Open = (%d bytes, %q), want (%d bytes, %q)", len(openBytes), openCT, len(tt.bytes), tt.wantCT)
+			}
+		})
+	}
+}
+
+func TestSniffDoesNotTreatHEIFAsVideo(t *testing.T) {
+	for _, major := range []string{"mif1", "heic", "avif"} {
+		b := makeFTYP(major, "isom")
+		if ct := Sniff(b); strings.HasPrefix(ct, "video/") {
+			t.Fatalf("Sniff(%s) = %q, must not be video/*", major, ct)
+		}
+	}
+}
+
+func TestVideoSizeCap(t *testing.T) {
+	s := newTestStore(t, t.TempDir())
+	head := makeFTYP("isom", "mp41")
+
+	overImageCap := io.MultiReader(bytes.NewReader(head), io.LimitReader(zeroReader{}, MaxBytes+1024))
+	sha, err := s.PutReader(overImageCap)
+	if err != nil {
+		t.Fatalf("PutReader 5 MiB+ video: %v", err)
+	}
+	f, ct, err := s.Open(sha)
+	if err != nil {
+		t.Fatalf("Open video: %v", err)
+	}
+	_ = f.Close()
+	if ct != "video/mp4" {
+		t.Fatalf("content type = %q, want video/mp4", ct)
+	}
+
+	overVideoCap := io.MultiReader(bytes.NewReader(head), io.LimitReader(zeroReader{}, MaxVideoBytes))
+	if _, err := s.PutReader(overVideoCap); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("PutReader over video cap err = %v, want ErrTooLarge", err)
 	}
 }

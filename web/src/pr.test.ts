@@ -179,4 +179,36 @@ describe('buildPRRowChange', () => {
     }
     expect(buildPRRowChange('yasyf/cc-present', { ...baseRow, blocker: 'CI is red.' }, undefined, undefined, false).blocker).toBe('CI is red.');
   });
+
+  it('excludes skipped and neutral checks from the check total denominator', () => {
+    const greenWithSkipped: PRLive = {
+      ...sampleLive,
+      checks: {
+        state: 'success',
+        total: 10,
+        passed: 4,
+        failed: 0,
+        pending: 0,
+        skipped: 6,
+        items: [
+          { name: 'go', state: 'pass' },
+          { name: 'web', state: 'pass' },
+          { name: 'ios', state: 'skipped' },
+        ],
+      },
+    };
+    const rowChange = buildPRRowChange('yasyf/cc-present', baseRow, undefined, greenWithSkipped, false);
+    expect(rowChange.checks).toMatchObject({ state: 'pass', total: 4, passed: 4, failed: 0, pending: 0, skipped: 6 });
+
+    const allSkipped: PRLive = {
+      ...sampleLive,
+      checks: { state: 'success', total: 6, passed: 0, failed: 0, pending: 0, skipped: 6 },
+    };
+    expect(buildPRBlockChange({ id: 'pr1', type: 'pr', repo: 'yasyf/cc-present', number: 47 }, allSkipped).checks).toMatchObject({
+      state: 'pass',
+      total: 0,
+      passed: 0,
+      skipped: 6,
+    });
+  });
 });

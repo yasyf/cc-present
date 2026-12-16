@@ -456,16 +456,20 @@ stack; `--track-caps` is 0.1em.
 
 ### Assets
 
-The store holds images and reference snippets. `POST /api/assets` accepts
-`application/octet-stream`, `image/*`, or `application/json`. A JSON body must
-decode exactly into the snippet shape, with a `kind` of `code`, `record`, or
-`commit` and a non-empty `label`. `GET /assets/{sha}` serves a snippet as `application/json` with
-`nosniff`.
+The store holds images, videos, and reference snippets. `POST /api/assets`
+accepts `application/octet-stream`, `image/*`, `video/*`, or
+`application/json`, capping images and snippets at 5 MiB and videos at 50 MiB. A
+JSON body must decode exactly into the snippet shape, with a `kind` of `code`,
+`record`, or `commit` and a non-empty `label`. `GET /assets/{sha}` serves stored
+files with byte-range support (`Accept-Ranges: bytes` / `206 Partial Content`)
+and `nosniff`, and serves snippets as `application/json`.
 
-> **Warning:** a pack block field must not carry an `asset:` URI. The garbage
-> collector's reference walk does not see pack-defined fields, so an `asset:`
-> reference inside one is unreferenced to the sweep and its bytes are deleted on
-> the next close. Use `/packs/<name>/dist/…`, `https:`, or `data:` URLs.
+> **Warning:** pack block fields must not carry an `asset:` URI outside
+> `ui.page`'s media fields (`video`, `image`, `before_after` image pairs,
+> `change.media`, `rows.*.prs[].media`). The garbage collector's reference walk
+> does not see other pack-defined fields, so an `asset:` reference inside one is
+> unreferenced to the sweep and its bytes are deleted on the next close. Use
+> `/packs/<name>/dist/…`, `https:`, or `data:` URLs.
 
 ## Event taxonomy
 
@@ -687,8 +691,8 @@ a pointing error; an empty set skips id validation. The agent sends it with
 |---|---|---|---|
 | `POST` | `/api/interactions` | `{subject, nonce, interaction}` | Submit one human interaction. `interaction` is a discriminated union over the human event payloads. The handler validates `blockId` and type against the reduced document, then appends. A later answer on a resolved card corrects the recorded answer, and an answer on a block that has left the board is still recorded. The body is capped at **256 KiB**. Requires `Content-Type: application/json`; anything else is rejected with 415 (CSRF hardening — a hostile localhost page cannot send it preflight-free). |
 | `POST` | `/api/touching` | `{subject, blockId}` | The page reports the human working on a card, every 10 seconds while it lasts. The card is held for 30 seconds from the last report: `remove-block` and a `push` that drops it are refused, even with `--owner-order`, so a board pass retries later. Held in memory; it appends no event. |
-| `POST` | `/api/assets` | image bytes | Store an image content-addressed; returns its `asset:<sha256>`. Requires `Content-Type: application/octet-stream` or `image/*` (neither is CORS-simple — same CSRF hardening); a body that does not sniff as an image is rejected with 415. |
-| `GET` | `/assets/{sha}` | none | Fetch a stored asset by its sha256. |
+| `POST` | `/api/assets` | asset bytes | Store an image (5 MiB cap), video (50 MiB cap), or snippet (5 MiB cap) content-addressed; returns its `asset:<sha256>`. Requires `Content-Type: application/octet-stream`, `image/*`, `video/*`, or `application/json` (none is CORS-simple — same CSRF hardening); an unsupported body is rejected with 415. |
+| `GET` | `/assets/{sha}` | none | Fetch a stored asset by its sha256, with byte-range (`Range`) support for seeking. |
 | `GET` | `/api/sessions` | none | List the open artifacts, most-recently-updated first (see Session listing). |
 | `GET` | `/api/pr?subject=…&block=…&repo=…&number=…` | none | Read a `pr` block's live GitHub state through the daemon's `gh` (see Pull requests). |
 | `GET` | `/api/design-doc?slug=…&branch=…` | none | Fetch the branch into the checkout `DESIGN_DOCS_ROOT` names, then return `{src}`, the doc's page at the newer of the local and `origin` heads. `branch` defaults to `main`. A slug or branch that is not a plain name is `400`; a missing checkout, branch, or doc is `404` whose body is one line saying which. |
