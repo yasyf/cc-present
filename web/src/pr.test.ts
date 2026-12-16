@@ -171,4 +171,12 @@ describe('buildPRRowChange', () => {
     const locked = buildPRRowChange('yasyf/cc-present', baseRow, undefined, undefined, true);
     expect(locked.options).toBeUndefined();
   });
+
+  it('omits blocker when empty or None', () => {
+    for (const blocker of ['', '   ', 'None', 'none', 'None.']) {
+      expect(buildPRRowChange('yasyf/cc-present', { ...baseRow, blocker }, undefined, undefined, false).blocker).toBeUndefined();
+      expect(buildPRBlockChange({ id: 'pr1', type: 'pr', repo: 'yasyf/cc-present', number: 47, blocker }, undefined).blocker).toBeUndefined();
+    }
+    expect(buildPRRowChange('yasyf/cc-present', { ...baseRow, blocker: 'CI is red.' }, undefined, undefined, false).blocker).toBe('CI is red.');
+  });
 });

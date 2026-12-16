@@ -402,6 +402,14 @@ function mergeDiagrams(liveDiagrams: PRDiagramItem[] | undefined, extraDiagrams:
   return out.length > 0 ? out : undefined;
 }
 
+const NO_BLOCKER = /^none\.?$/i;
+
+function activeBlocker(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || NO_BLOCKER.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 function cleanSections(sec: PrSections): PrSections | undefined {
   const out: PrSections = {};
   for (const [k, v] of Object.entries(sec) as [keyof PrSections, string | undefined][]) {
@@ -436,6 +444,7 @@ export function buildPRBlockChange(block: PRBlock, live: PRLive | undefined): Ch
   const media = mergeMedia(block.video, block.poster, live?.media, extra.media);
   const diagrams = mergeDiagrams(live?.diagrams, extra.diagrams);
   const finalSections = cleanSections(sections);
+  const blocker = activeBlocker(block.blocker);
 
   const primaryTitle = block.title ?? live?.title ?? `Pull request #${block.number}`;
   const subTitle = block.title && live?.title && block.title !== live.title ? live.title : undefined;
@@ -459,7 +468,7 @@ export function buildPRBlockChange(block: PRBlock, live: PRLive | undefined): Ch
     ...(live?.labels.length ? { labels: live.labels } : {}),
     ...(Object.keys(lead).length > 0 ? { lead } : {}),
     ...(block.risk ? { risk: block.risk } : {}),
-    ...(block.blocker ? { blocker: block.blocker } : {}),
+    ...(blocker ? { blocker } : {}),
     ...(checks ? { checks } : {}),
     ...(review ? { review } : {}),
     ...(media ? { media } : {}),
@@ -494,7 +503,7 @@ export function buildPRRowChange(
   if (isStale) {
     const oldHead = v.decision.carriedFrom ?? v.decision.head;
     if (oldHead && !sameHead(oldHead, head)) {
-      const atMs = Date.parse(v.decision.at);
+      const atMs = v.decision.at ? Date.parse(v.decision.at) : Number.NaN;
       answered = {
         label: v.decision.verdict === 'approved' ? 'Approve' : 'Hold',
         head: oldHead,
@@ -527,6 +536,7 @@ export function buildPRRowChange(
   const media = mergeMedia(row.video, row.poster, live?.media, extra.media);
   const diagrams = mergeDiagrams(live?.diagrams, extra.diagrams);
   const finalSections = cleanSections(sections);
+  const blocker = activeBlocker(row.blocker);
   const status = isStale ? 'Needs your tap' : (live?.state ?? 'Waiting on you');
   const tone: CcTone = isStale ? 'warn' : live ? mapStateTone(live.state) : 'warn';
 
@@ -551,7 +561,7 @@ export function buildPRRowChange(
     ...(live?.labels.length ? { labels: live.labels } : {}),
     ...(row.change ? { lead: { what: row.change } } : {}),
     ...(row.risk ? { risk: row.risk } : {}),
-    ...(row.blocker ? { blocker: row.blocker } : {}),
+    ...(blocker ? { blocker } : {}),
     ...(checks ? { checks } : {}),
     ...(review ? { review } : {}),
     ...(media ? { media } : {}),

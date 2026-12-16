@@ -168,4 +168,3 @@ func TestInlineImagesRewritesPRAndPRGroupsPostersOnly(t *testing.T) {
 		t.Fatalf("rows = %+v, want row 0 poster inlined and row 1 untouched", rows)
 	}
 }
-

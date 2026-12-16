@@ -340,4 +340,3 @@ Keep this reachable in full description.
 		t.Fatalf("sections = %+v, want unrecognized section retained in Body", parsed.Sections)
 	}
 }
-

@@ -6,6 +6,7 @@ import type { Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ArchDoc } from 'cc-ui';
 import { SubjectProvider } from '../api';
+import { PresentContext, type PresentApi } from '../present';
 import type { PR as PRBlock } from '../schema';
 import type { PRLive } from '../pr';
 
@@ -161,7 +162,7 @@ describe('PRView', () => {
     expect(video?.getAttribute('src')).toBe('https://cdn.example.com/pr-47-demo.mp4?Expires=999999');
     expect(video?.getAttribute('poster')).toBe('https://cdn.example.com/pr-47-poster.png');
     expect(shadow.querySelector('.cc-arch-host')).not.toBeNull();
-    expect(mockRender).toHaveBeenCalledWith('graph LR\n  A --> B', expect.anything());
+    expect(mockRender).toHaveBeenCalledWith('graph LR\n  A --> B');
     expect(container.querySelector('.diagram-svg svg')).not.toBeNull();
     expect(container.querySelector('.pr-fetched')?.textContent).toBe('fetched just now');
   });
@@ -235,5 +236,40 @@ describe('PRView', () => {
     expect(shadow.querySelector('video')).toBeNull();
     expect(shadow.querySelector('.cc-pr-diagrams')).toBeNull();
     expect(shadow.querySelector('.cc-card-title')?.textContent).toBe('web: add the pr block');
+  });
+
+  it('posts feedback with a generated id when asking a question from the card', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => respond(live)));
+    const posted: unknown[] = [];
+    const present: PresentApi = {
+      post: async (ev) => {
+        posted.push(ev);
+        return true;
+      },
+      closed: false,
+      currentRound: 1,
+    };
+    const client = new QueryClient();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <SubjectProvider value={{ subject: 'board--abcd', scope: undefined }}>
+            <PresentContext.Provider value={present}>
+              <PRView block={block} />
+            </PresentContext.Provider>
+          </SubjectProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const form = cardShadow().querySelector<HTMLFormElement>('.cc-ask-form')!;
+    const textarea = form.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Is staging clean?';
+    act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(posted).toEqual([{ type: 'feedback.created', id: expect.any(String), blockId: 'pr1', text: 'Is staging clean?' }]);
   });
 });

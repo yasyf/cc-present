@@ -288,4 +288,3 @@ func TestGroupCardCarriesDemoLinkAndPosterStill(t *testing.T) {
 		t.Errorf("Posters = %+v, want %+v", cards[0].Posters, wantPosters)
 	}
 }
-

@@ -570,4 +570,3 @@ func TestToSlackPRCarriesDemoLinkAndPosterStill(t *testing.T) {
 		t.Fatalf("Images = %+v, want %+v", imgs, wantImgs)
 	}
 }
-

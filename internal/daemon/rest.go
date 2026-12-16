@@ -122,9 +122,9 @@ func mountREST(s *ccd.Server, ast *assets.Store, loader *packs.Loader, version s
 		postGroup: func(ctx context.Context, session, thread string, card slackcards.StatusCard) (string, error) {
 			return slackcards.PostGroupCardWithAssets(ctx, session, thread, card, ast)
 		},
-		static: staticAssets(web.Dist(), sse.StaticHandler(web.Dist())),
-		version:     version,
-		peerName:    tailnetPeerName(tp),
+		static:   staticAssets(web.Dist(), sse.StaticHandler(web.Dist())),
+		version:  version,
+		peerName: tailnetPeerName(tp),
 
 		designDocsRoot: os.Getenv("DESIGN_DOCS_ROOT"),
 	}

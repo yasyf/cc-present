@@ -169,13 +169,19 @@ describe('PRGroups', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(liveRow), { status: 200 })));
     render(withVerdicts({}));
     await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     const shadow = rowShadow(8);
     expect(shadow.querySelector<HTMLVideoElement>('video')?.getAttribute('src')).toBe('https://cdn.example.com/row-8.mp4');
     expect(shadow.querySelector('.cc-pr-section[data-pr-body="summary"]')?.textContent).toContain('Live summary from GitHub.');
     expect(shadow.querySelector('.cc-pr-section[data-pr-body="staging"]')?.textContent).toContain('Tested on staging.');
-    expect(mockRender).toHaveBeenCalledWith('graph LR\n  One --> Two', expect.anything());
+    expect(mockRender).toHaveBeenCalledWith('graph LR\n  One --> Two');
     expect(rowEl(8).querySelector('.diagram-svg svg')).not.toBeNull();
     expect(rowEl(8).querySelector('.pr-files-head')?.textContent).toBe('1 file');
   });
@@ -194,7 +200,25 @@ describe('PRGroups', () => {
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(posted).toEqual([{ type: 'feedback.created', blockId: 'pg', text: '#8: Did staging run?' }]);
+    expect(posted).toEqual([{ type: 'feedback.created', id: expect.any(String), blockId: 'pg', text: '#8: Did staging run?' }]);
+  });
+
+  it('omits the blocker box when blocker is empty or None', () => {
+    const unblocked: PRGroupsBlock = {
+      ...block,
+      groups: [
+        {
+          ...block.groups[0]!,
+          prs: [
+            { ...row(8, 'abc1234'), blocker: '' },
+            { ...row(9, 'def5678'), blocker: 'None' },
+          ],
+        },
+      ],
+    };
+    render(withVerdicts({}), {}, unblocked);
+    expect(rowShadow(8).textContent).not.toContain('Blocks landing');
+    expect(rowShadow(9).textContent).not.toContain('Blocks landing');
   });
 
   it('fans the group approval out to every row', () => {

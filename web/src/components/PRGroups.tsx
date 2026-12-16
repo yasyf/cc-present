@@ -20,6 +20,7 @@ import {
   toggleEntry,
   type VerdictEntry,
 } from '../prgroups';
+import { uuid } from '../uuid';
 import { Button } from './Button';
 import { CCPRCard } from './CCPRCard';
 import { PRFiles, prQueryKey } from './PRView';
@@ -68,7 +69,7 @@ export function PRGroups({ block, interactions }: { block: PRGroupsBlock; intera
 
   function ask(rowNumber: number, text: string) {
     if (locked) return;
-    void post({ type: 'feedback.created', blockId: block.id, text: `#${rowNumber}: ${text}` });
+    void post({ type: 'feedback.created', id: uuid(), blockId: block.id, text: `#${rowNumber}: ${text}` });
   }
 
   const { ref, cursor } = useDecidable(block.id, {

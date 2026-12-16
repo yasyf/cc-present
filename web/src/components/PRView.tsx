@@ -13,6 +13,7 @@ import {
   type PRFile,
   type PRLive,
 } from '../pr';
+import { uuid } from '../uuid';
 import { CCPRCard } from './CCPRCard';
 import { DiffView } from './DiffView';
 
@@ -51,7 +52,7 @@ export function PRView({ block }: { block: PRBlock }) {
         onAsk={
           present && !locked
             ? (text) => {
-                void present.post({ type: 'feedback.created', blockId: block.id, text });
+                void present.post({ type: 'feedback.created', id: uuid(), blockId: block.id, text });
               }
             : undefined
         }
