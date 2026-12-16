@@ -14,6 +14,7 @@ import (
 // Artifact control-plane operations, registered on the daemon by name.
 const (
 	OpStart          ccd.Op = "start"
+	OpShow           ccd.Op = "show"
 	OpPush           ccd.Op = "push"
 	OpUpsertBlock    ccd.Op = "upsert-block"
 	OpRemoveBlock    ccd.Op = "remove-block"

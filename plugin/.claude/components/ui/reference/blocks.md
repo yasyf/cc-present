@@ -1,7 +1,14 @@
 # ui pack blocks
 
 The `ui` pack renders a [cc-ui](https://github.com/yasyf/cc-ui) page document
-inside a board via the `<cc-page>` custom element from the `cc-ui` v0.5.0 package.
+via the `<cc-page>` custom element from the `cc-ui` v0.5.0 package.
+
+To show a bare cc-ui page file (`title`, `glance`, `blocks`, omitting `type`)
+directly, run `cc-present show <file.json>`. It opens a standalone page when
+nothing is open and replaces an open shown page or display page in place. Over
+an open decision board, it appends a `ui.page` block without disturbing
+verdicts or the round in progress, and repeat runs on the same file update that
+block in place. The command prints `url:` and `tailnet:` lines like `start`.
 
 `ui.page` is interactive and optional: clicks on decision and PR card options,
 inline ask forms, and named inputs forward back to the session as
@@ -35,17 +42,18 @@ its own `diagram` block; DOT source shows as a code block.
 
 Local file paths in `video` (`src`, `poster`), `image` (`src`), `before_after`
 image pairs (`before.src`, `after.src`), `change.media`, and `rows.*.prs[].media`
-are read by `push`, `update-block`, and `start --doc`, stored content-addressed
-on the daemon, and rewritten to `asset:<sha256>`. The pack resolves `asset:`
-refs to `/assets/<sha256>` at render time and preserves the page `?token=` off
-loopback.
+are read by `show`, `push`, `update-block`, and `start --doc`, stored
+content-addressed on the daemon, and rewritten to `asset:<sha256>`. The pack
+resolves `asset:` refs to `/assets/<sha256>` at render time and preserves the
+page `?token=` off loopback.
 
 - **Caps:** 5 MiB for images; 50 MiB for video (`video/*`, including MP4, M4V,
   QuickTime, and WebM). The daemon serves stored assets with byte-range
   requests (`Accept-Ranges: bytes` / `206 Partial Content`) so video seeking
   works.
-- **Validation:** `push --dry-run` checks missing files, size caps, and sniffed
-  media types the same way it does for built-in `image` blocks.
+- **Validation:** `show` and `push --dry-run` check missing files, size caps,
+  and sniffed media types offline, reporting every schema and media violation
+  at once before touching the daemon.
 - **Passthrough:** `https://`, `http://`, `asset:`, and `data:` URLs are left
   as written.
 

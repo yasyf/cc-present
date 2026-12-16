@@ -104,6 +104,16 @@ func (cl *Client) Start(ctx context.Context, session, scope string, pid int, w W
 	return StartResult{SubjectID: reply.SubjectID, Rev: res.Rev, URL: res.URL, ChannelState: res.ChannelState, TailnetURLs: res.TailnetURLs, Warnings: res.Warnings}, nil
 }
 
+// Show displays a ui.page block as this window's artifact, replacing an open
+// shown or display page and appending or updating in place on an open board.
+func (cl *Client) Show(ctx context.Context, session, scope string, pid int, w Writer, mode StartMode, named bool, title string, blockJSON json.RawMessage) (StartResult, error) {
+	reply, res, err := cl.do(ctx, OpShow, session, scope, pid, body{Writer: w, New: mode == StartNew, Replace: mode == StartReplace, Named: named, Title: title, Block: blockJSON})
+	if err != nil {
+		return StartResult{}, err
+	}
+	return StartResult{SubjectID: reply.SubjectID, Rev: res.Rev, URL: res.URL, ChannelState: res.ChannelState, TailnetURLs: res.TailnetURLs, Warnings: res.Warnings}, nil
+}
+
 // Push replaces the document as w and returns the new revision, the board
 // revision the write landed at, the artifact's display URLs, and the round it
 // advanced into. round is the caller's declared round intent ("", "current", or

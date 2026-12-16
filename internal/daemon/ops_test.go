@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	ccd "github.com/yasyf/cc-interact/daemon"
 	ccevent "github.com/yasyf/cc-interact/event"
@@ -1919,4 +1920,222 @@ func TestMoveBlockReordersTheBoardAndRetainsEveryCard(t *testing.T) {
 			}
 		})
 	}
+}
+
+type showPacks struct{}
+
+func (showPacks) ValidateBlock(typeName string, _ json.RawMessage) error {
+	if typeName == uiPageType || strings.HasPrefix(typeName, displayPackPrefix) {
+		return nil
+	}
+	return fmt.Errorf("pack block type %q is not installed", typeName)
+}
+
+func (showPacks) Interactive(typeName string) bool { return typeName == uiPageType }
+
+func TestShow(t *testing.T) {
+	const (
+		pageOne   = `{"id":"page-one-11111111","type":"ui.page","title":"Storage options","blocks":[{"kind":"text","text":"v1"}]}`
+		pageOneV2 = `{"id":"page-one-11111111","type":"ui.page","title":"Storage options","blocks":[{"kind":"text","text":"v2"}]}`
+		pageTwo   = `{"id":"page-two-22222222","type":"ui.page","title":"Pricing notes","blocks":[{"kind":"text","text":"second"}]}`
+	)
+	tailnet := func(_ context.Context, slug string, port int) []string {
+		return []string{fmt.Sprintf("http://host.tail.ts.net:%d/p/%s", port, slug)}
+	}
+
+	t.Run("no open artifact creates standalone board-mode headless page", func(t *testing.T) {
+		h := newHarness(t)
+		reply := handleShow(h.hc(body{Title: "Storage options", Block: json.RawMessage(pageOne)}), showPacks{}, tailnet, noChannel)
+		if !reply.OK {
+			t.Fatalf("show: %s", reply.Error)
+		}
+		var res result
+		if err := json.Unmarshal(reply.Body, &res); err != nil {
+			t.Fatalf("decode result: %v", err)
+		}
+		if !strings.Contains(res.URL, "/p/storage-options--") {
+			t.Fatalf("url = %q, want /p/storage-options--<hash>", res.URL)
+		}
+		if len(res.TailnetURLs) != 1 || !strings.Contains(res.TailnetURLs[0], "/p/storage-options--") {
+			t.Fatalf("tailnet = %v, want one tailnet url", res.TailnetURLs)
+		}
+		st := reduceSubject(t, h, reply.SubjectID)
+		if st.Doc.Presentation == nil || *st.Doc.Presentation != "board" {
+			t.Fatalf("presentation = %v, want board", st.Doc.Presentation)
+		}
+		if len(st.Doc.Blocks) != 1 {
+			t.Fatalf("blocks = %d, want 1", len(st.Doc.Blocks))
+		}
+		pb, ok := st.Doc.Blocks[0].(*doc.PackBlock)
+		if !ok || pb.Type != uiPageType || pb.ID != "page-one-11111111" {
+			t.Fatalf("block = %#v, want ui.page page-one-11111111", st.Doc.Blocks[0])
+		}
+		if string(pb.Fields["headless"]) != "true" {
+			t.Fatalf("headless = %s, want true", pb.Fields["headless"])
+		}
+	})
+
+	t.Run("standalone page preserves explicit headless false", func(t *testing.T) {
+		h := newHarness(t)
+		explicit := `{"id":"page-one-11111111","type":"ui.page","title":"Storage","headless":false,"blocks":[{"kind":"text","text":"v1"}]}`
+		reply := handleShow(h.hc(body{Title: "Storage", Block: json.RawMessage(explicit)}), showPacks{}, nilDisplay, noChannel)
+		if !reply.OK {
+			t.Fatalf("show: %s", reply.Error)
+		}
+		st := reduceSubject(t, h, reply.SubjectID)
+		pb := st.Doc.Blocks[0].(*doc.PackBlock)
+		if string(pb.Fields["headless"]) != "false" {
+			t.Fatalf("headless = %s, want false", pb.Fields["headless"])
+		}
+	})
+
+	t.Run("open shown page is replaced in place", func(t *testing.T) {
+		h := newHarness(t)
+		first := handleShow(h.hc(body{Title: "Storage options", Block: json.RawMessage(pageOne)}), showPacks{}, nilDisplay, noChannel)
+		if !first.OK {
+			t.Fatalf("first show: %s", first.Error)
+		}
+		second := handleShow(h.hc(body{Title: "Pricing notes", Block: json.RawMessage(pageTwo)}), showPacks{}, nilDisplay, noChannel)
+		if !second.OK {
+			t.Fatalf("second show: %s", second.Error)
+		}
+		if second.SubjectID != first.SubjectID {
+			t.Fatalf("second subject = %q, want same %q", second.SubjectID, first.SubjectID)
+		}
+		st := reduceSubject(t, h, first.SubjectID)
+		if st.Doc.Title != "Pricing notes" || len(st.Doc.Blocks) != 1 || st.Doc.Blocks[0].BlockID() != "page-two-22222222" {
+			t.Fatalf("doc = %+v, want replaced pageTwo", st.Doc)
+		}
+		if len(h.eventsOfType(t, first.SubjectID, EventDocReplaced)) != 2 {
+			t.Fatalf("doc.replaced count = %d, want 2", len(h.eventsOfType(t, first.SubjectID, EventDocReplaced)))
+		}
+	})
+
+	t.Run("open display page is replaced by shown ui.page and vice versa even after interaction", func(t *testing.T) {
+		h := newHarness(t)
+		disp := handleStart(h.hc(body{Doc: json.RawMessage(displayDoc)}), showPacks{}, nilDisplay, noChannel)
+		if !disp.OK {
+			t.Fatalf("start display: %s", disp.Error)
+		}
+		page := handleShow(h.hc(body{Title: "Storage options", Block: json.RawMessage(pageOne)}), showPacks{}, nilDisplay, noChannel)
+		if !page.OK || page.SubjectID != disp.SubjectID {
+			t.Fatalf("show over display: ok=%v err=%q subject=%q want %q", page.OK, page.Error, page.SubjectID, disp.SubjectID)
+		}
+		interact := func(blockID string) {
+			if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+				SubjectID: disp.SubjectID,
+				Origin:    ccevent.OriginHuman,
+				Type:      EventPackInteraction,
+				Payload:   json.RawMessage(fmt.Sprintf(`{"blockId":%q,"payload":{"kind":"action"}}`, blockID)),
+			}); err != nil {
+				t.Fatalf("append interaction: %v", err)
+			}
+			board := boardFor(h.cc.DB(), disp.SubjectID)
+			board.mu.Lock()
+			board.touching[blockID] = time.Now()
+			board.mu.Unlock()
+		}
+		interact("page-one-11111111")
+		next := handleShow(h.hc(body{Title: "Pricing notes", Block: json.RawMessage(pageTwo)}), showPacks{}, nilDisplay, noChannel)
+		if !next.OK || next.SubjectID != disp.SubjectID {
+			t.Fatalf("show over interacted shown page: ok=%v err=%q subject=%q want %q", next.OK, next.Error, next.SubjectID, disp.SubjectID)
+		}
+		interact("page-two-22222222")
+		back := handleStart(h.hc(body{Doc: json.RawMessage(displayDoc)}), showPacks{}, nilDisplay, noChannel)
+		if !back.OK || back.SubjectID != disp.SubjectID {
+			t.Fatalf("display over interacted shown page: ok=%v err=%q subject=%q want %q", back.OK, back.Error, back.SubjectID, disp.SubjectID)
+		}
+	})
+
+	t.Run("open decision board appends ui.page and updates same file in place without disturbing verdicts or round", func(t *testing.T) {
+		h := newHarness(t)
+		board := handleStart(h.hc(body{Doc: json.RawMessage(twoApprovalDoc)}), showPacks{}, tailnet, noChannel)
+		if !board.OK {
+			t.Fatalf("start board: %s", board.Error)
+		}
+		engageDecision(t, h, board.SubjectID, "a1")
+
+		first := handleShow(h.hc(body{Title: "Storage options", Block: json.RawMessage(pageOne)}), showPacks{}, tailnet, noChannel)
+		if !first.OK {
+			t.Fatalf("show on board: %s", first.Error)
+		}
+		if first.SubjectID != board.SubjectID {
+			t.Fatalf("subject = %q, want board %q", first.SubjectID, board.SubjectID)
+		}
+		var res result
+		if err := json.Unmarshal(first.Body, &res); err != nil {
+			t.Fatalf("decode result: %v", err)
+		}
+		if len(res.TailnetURLs) != 1 || !strings.Contains(res.URL, "/p/board--") {
+			t.Fatalf("reply = (url=%q tailnet=%v), want board urls", res.URL, res.TailnetURLs)
+		}
+
+		st := reduceSubject(t, h, board.SubjectID)
+		if len(st.Doc.Blocks) != 3 || st.Doc.Blocks[2].BlockID() != "page-one-11111111" {
+			t.Fatalf("blocks = %d (last=%v), want 3 ending with pageOne", len(st.Doc.Blocks), st.Doc.Blocks[len(st.Doc.Blocks)-1].BlockID())
+		}
+		pb := st.Doc.Blocks[2].(*doc.PackBlock)
+		if _, set := pb.Fields["headless"]; set {
+			t.Fatalf("board block set headless=%s, want unset", pb.Fields["headless"])
+		}
+		if st.Interactions.Decisions["a1"].Verdict != "approved" {
+			t.Fatalf("a1 verdict = %q, want approved", st.Interactions.Decisions["a1"].Verdict)
+		}
+		if st.Rounds.Current != 1 || len(st.Rounds.History) != 0 {
+			t.Fatalf("rounds = (current=%d history=%d), want unchanged round 1", st.Rounds.Current, len(st.Rounds.History))
+		}
+
+		again := handleShow(h.hc(body{Title: "Storage options", Block: json.RawMessage(pageOneV2)}), showPacks{}, tailnet, noChannel)
+		if !again.OK || again.SubjectID != board.SubjectID {
+			t.Fatalf("re-show: ok=%v err=%q subject=%q", again.OK, again.Error, again.SubjectID)
+		}
+		st = reduceSubject(t, h, board.SubjectID)
+		if len(st.Doc.Blocks) != 3 {
+			t.Fatalf("re-show blocks = %d, want 3 (updated in place)", len(st.Doc.Blocks))
+		}
+		if !strings.Contains(string(st.Doc.Blocks[2].(*doc.PackBlock).PayloadJSON()), `"v2"`) {
+			t.Fatalf("re-show block payload = %s, want v2", st.Doc.Blocks[2].(*doc.PackBlock).PayloadJSON())
+		}
+		if st.Interactions.Decisions["a1"].Verdict != "approved" || st.Rounds.Current != 1 {
+			t.Fatalf("re-show disturbed board state: decision=%+v rounds=%+v", st.Interactions.Decisions["a1"], st.Rounds)
+		}
+
+		other := handleShow(h.hc(body{Title: "Pricing notes", Block: json.RawMessage(pageTwo)}), showPacks{}, tailnet, noChannel)
+		if !other.OK || other.SubjectID != board.SubjectID {
+			t.Fatalf("second file show: ok=%v err=%q", other.OK, other.Error)
+		}
+		st = reduceSubject(t, h, board.SubjectID)
+		if len(st.Doc.Blocks) != 4 || st.Doc.Blocks[3].BlockID() != "page-two-22222222" {
+			t.Fatalf("second file blocks = %d, want 4 ending with pageTwo", len(st.Doc.Blocks))
+		}
+		if len(h.eventsOfType(t, board.SubjectID, EventDocReplaced)) != 1 {
+			t.Fatalf("board doc.replaced = %d, want 1 (only initial board start)", len(h.eventsOfType(t, board.SubjectID, EventDocReplaced)))
+		}
+	})
+
+	t.Run("new replace closed and named subagent guards", func(t *testing.T) {
+		h := newHarness(t)
+		board := handleStart(h.hc(body{Doc: json.RawMessage(approvalDoc)}), showPacks{}, nilDisplay, noChannel)
+		if !board.OK {
+			t.Fatalf("start board: %s", board.Error)
+		}
+		if reply := handleShow(h.hc(body{Title: "Storage", Block: json.RawMessage(pageOne), New: true}), showPacks{}, nilDisplay, noChannel); reply.OK || !strings.Contains(reply.Error, "--replace") {
+			t.Fatalf("show --new over open = (ok=%v err=%q), want refusal naming --replace", reply.OK, reply.Error)
+		}
+		child := childOf(h, body{Title: "Storage", Block: json.RawMessage(pageOne), Named: true}, "s2")
+		if reply := handleShow(child, showPacks{}, nilDisplay, noChannel); reply.OK || !strings.Contains(reply.Error, "--new") {
+			t.Fatalf("named subagent show = (ok=%v err=%q), want refusal naming --new", reply.OK, reply.Error)
+		}
+		replaced := handleShow(h.hc(body{Title: "Storage", Block: json.RawMessage(pageOne), Replace: true}), showPacks{}, nilDisplay, noChannel)
+		if !replaced.OK || replaced.SubjectID == board.SubjectID {
+			t.Fatalf("show --replace = (ok=%v err=%q subject=%q), want fresh artifact", replaced.OK, replaced.Error, replaced.SubjectID)
+		}
+		if reply := handleClose(h.hc(body{}), h.assets); !reply.OK {
+			t.Fatalf("close: %s", reply.Error)
+		}
+		afterClose := handleShow(h.hc(body{Title: "Pricing", Block: json.RawMessage(pageTwo)}), showPacks{}, nilDisplay, noChannel)
+		if !afterClose.OK || afterClose.SubjectID == replaced.SubjectID {
+			t.Fatalf("show after close = (ok=%v err=%q subject=%q), want fresh artifact", afterClose.OK, afterClose.Error, afterClose.SubjectID)
+		}
+	})
 }
