@@ -281,16 +281,13 @@ export function resolveBlocksAssets(blocks: PageDoc['blocks'], search?: string):
   return changed ? next : blocks;
 }
 
-type PrRowWithMedia = PrRow & { media?: PrMediaItem[] };
-
 function resolvePrRowsAssets(rows: PrRow[] | undefined, search?: string): PrRow[] | undefined {
   if (!rows) return undefined;
   let changed = false;
   const next = rows.map((row) => {
-    const withMedia = row as PrRowWithMedia;
-    if (!Array.isArray(withMedia.media)) return row;
-    const media = resolveMediaList(withMedia.media, search);
-    if (media === withMedia.media) return row;
+    if (!row.media) return row;
+    const media = resolveMediaList(row.media, search);
+    if (media === row.media) return row;
     changed = true;
     return { ...row, media };
   });

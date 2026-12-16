@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { validate as validateArch } from 'cc-ui/arch-map';
-import type { PageDoc, PrRow, RowsMap } from 'cc-ui';
+import type { PageDoc, RowsMap } from 'cc-ui';
 import ccUiSchema from 'cc-ui/schema';
 import example from '../examples/page.json';
 import packSchema from '../schema/page.json';
@@ -204,14 +204,19 @@ describe('asset resolution', () => {
   });
 
   test('resolveRowsAssets resolves asset: media inside PR rows', () => {
-    const pr = {
-      id: 'p1',
-      title: 'PR 1',
-      media: [{ kind: 'video', src: `asset:${sha}`, poster: `asset:${sha2}` }],
-    } as PrRow;
-    const rows: RowsMap = { all: { prs: [pr] } };
+    const rows: RowsMap = {
+      all: {
+        prs: [
+          {
+            id: 'p1',
+            title: 'PR 1',
+            media: [{ kind: 'video', src: `asset:${sha}`, poster: `asset:${sha2}` }],
+          },
+        ],
+      },
+    };
     const resolved = resolveRowsAssets(rows, '?token=t9');
-    expect((resolved.all?.prs?.[0] as { media?: unknown })?.media).toEqual([
+    expect(resolved.all?.prs?.[0]?.media).toEqual([
       { kind: 'video', src: `/assets/${sha}?token=t9`, poster: `/assets/${sha2}?token=t9` },
     ]);
 
