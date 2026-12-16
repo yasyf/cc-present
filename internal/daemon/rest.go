@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -850,37 +849,24 @@ func truncateRunes(s string, limit int) string {
 	return s[:b]
 }
 
-// requireAssetType is requireJSON's CSRF gate for the raw-bytes asset upload:
-// the CLI uploader sends application/octet-stream or application/json, and
-// neither those nor image/* is a CORS-"simple" type a hostile localhost page
-// could POST preflight-free.
-// The tokenless loopback CLI rules out a pair-bearer check here.
 func requireAssetType(w http.ResponseWriter, r *http.Request) bool {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || (mt != "application/octet-stream" && mt != assets.SnippetType && !strings.HasPrefix(mt, "image/")) {
-		http.Error(w, "Content-Type must be application/octet-stream, application/json, or image/*", http.StatusUnsupportedMediaType)
+	if err != nil || (mt != "application/octet-stream" && mt != assets.SnippetType && !strings.HasPrefix(mt, "image/") && !strings.HasPrefix(mt, "video/")) {
+		http.Error(w, "Content-Type must be application/octet-stream, application/json, image/*, or video/*", http.StatusUnsupportedMediaType)
 		return false
 	}
 	return true
 }
 
-// handlePutAsset content-addresses the raw request body into the asset store and
-// returns its asset:<sha256> reference, rejecting a body that is neither an
-// image nor a snippet, or one past the cap.
 func (rs *restServer) handlePutAsset(w http.ResponseWriter, r *http.Request) {
 	if !requireAssetType(w, r) {
 		return
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, assets.MaxBytes+1))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	sha, err := rs.assets.PutReader(r.Body)
+	if errors.Is(err, assets.ErrTooLarge) {
+		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 		return
 	}
-	if len(b) > assets.MaxBytes {
-		http.Error(w, fmt.Sprintf("asset exceeds %d bytes", assets.MaxBytes), http.StatusRequestEntityTooLarge)
-		return
-	}
-	sha, err := rs.assets.Put(b)
 	if errors.Is(err, assets.ErrUnsupported) {
 		http.Error(w, err.Error(), http.StatusUnsupportedMediaType)
 		return
@@ -892,23 +878,17 @@ func (rs *restServer) handlePutAsset(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"asset": "asset:" + sha, "sha": sha})
 }
 
-// handleGetAsset serves a stored asset immutably. A path that is not a stored
-// asset falls through to the SPA static handler, so the app's own /assets/*
-// build files still resolve.
 func (rs *restServer) handleGetAsset(w http.ResponseWriter, r *http.Request) {
-	b, ct, err := rs.assets.Get(r.PathValue("sha"))
+	f, ct, err := rs.assets.Open(r.PathValue("sha"))
 	if err != nil {
 		rs.static.ServeHTTP(w, r)
 		return
 	}
+	defer func() { _ = f.Close() }()
 	w.Header().Set("Content-Type", ct)
-	// Content-addressed bytes served under a validated type: forbid the browser
-	// from re-sniffing a stored blob into active content.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.WriteHeader(http.StatusOK)
-	//nolint:gosec // G705: b is content-addressed bytes served with a detected Content-Type and nosniff, not templated HTML.
-	_, _ = w.Write(b)
+	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

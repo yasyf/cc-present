@@ -1,8 +1,9 @@
-// Package assets is cc-present's content-addressed store for images and
-// reference snippets. A pushed image whose src is a local file is uploaded here
-// and referenced as asset:<sha256>; a resolved code, record, or commit reference
-// stores its hover snippet here and links it by sha — so the event log and its
-// SSE replay stay small while the browser fetches the bytes by hash.
+// Package assets is cc-present's content-addressed store for images, videos,
+// and reference snippets. A pushed image or video whose src is a local file is
+// uploaded here and referenced as asset:<sha256>; a resolved code, record, or
+// commit reference stores its hover snippet here and links it by sha — so the
+// event log and its SSE replay stay small while the browser fetches the bytes
+// by hash.
 package assets
 
 import (
@@ -21,18 +22,63 @@ import (
 	"time"
 )
 
-// MaxBytes caps a single stored asset.
-const MaxBytes = 5 << 20 // 5 MiB
+// MaxBytes caps a single stored image or snippet asset.
+const MaxBytes = 5 << 20
+
+// MaxVideoBytes caps a single stored video asset.
+const MaxVideoBytes = 50 << 20
 
 var shaPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ErrNotFound reports a missing or malformed asset.
 var ErrNotFound = errors.New("asset not found")
 
-// ErrUnsupported reports bytes that are neither an image nor a Snippet. The
-// store holds only those two; anything else (notably HTML) would be served back
-// same-origin from GET /assets/{sha}.
-var ErrUnsupported = errors.New("asset is neither an image nor a snippet")
+// ErrTooLarge reports an asset that exceeds its size cap.
+var ErrTooLarge = errors.New("asset exceeds size limit")
+
+// ErrUnsupported reports bytes that are not an image, video, or Snippet.
+var ErrUnsupported = errors.New("asset is not an image, video, or snippet")
+
+// Sniff returns the detected MIME type for header, recognizing ISO BMFF MP4
+// and QuickTime video containers beyond http.DetectContentType.
+func Sniff(header []byte) string {
+	ct := http.DetectContentType(header)
+	if strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "video/") {
+		return ct
+	}
+	if vct := sniffISOBMFFVideo(header); vct != "" {
+		return vct
+	}
+	return ct
+}
+
+func sniffISOBMFFVideo(b []byte) string {
+	if len(b) < 12 || !bytes.Equal(b[4:8], []byte("ftyp")) || b[0] != 0 || b[1] != 0 {
+		return ""
+	}
+	size := int(b[2])<<8 | int(b[3])
+	if size < 12 || size%4 != 0 || size > len(b) {
+		return ""
+	}
+	switch string(b[8:12]) {
+	case "mif1", "msf1", "heic", "heix", "hevc", "hevx", "avif", "avis":
+		return ""
+	case "qt  ":
+		return "video/quicktime"
+	}
+	for off := 8; off < size; off += 4 {
+		if off == 12 {
+			continue
+		}
+		switch string(b[off : off+4]) {
+		case "qt  ":
+			return "video/quicktime"
+		case "isom", "iso2", "iso5", "iso6", "avc1", "mp41", "mp42", "M4V ", "M4VH", "M4VP", "f4v ", "dash":
+			return "video/mp4"
+		}
+	}
+	return ""
+}
 
 // SnippetType is the content type a stored Snippet is served under.
 const SnippetType = "application/json"
@@ -98,23 +144,53 @@ func SHA(b []byte) string {
 // Valid reports whether sha is a well-formed content address (64 lowercase hex).
 func Valid(sha string) bool { return shaPattern.MatchString(sha) }
 
-// Put stores b and returns its sha256, rejecting bytes that neither sniff as an
-// image nor decode as a Snippet. Storing is idempotent: identical bytes map to the same file, so a
-// repeated Put writes nothing — but it refreshes the file's mtime, so Sweep's
-// grace window protects a just-re-referenced asset even when the bytes are old.
+// Put stores b and returns its sha256, rejecting bytes that are not an image,
+// video, or Snippet. Storing is idempotent and refreshes the file's mtime.
 func (s *Store) Put(b []byte) (string, error) {
-	if len(b) > MaxBytes {
-		return "", fmt.Errorf("asset is %d bytes, exceeds %d", len(b), MaxBytes)
+	return s.PutReader(bytes.NewReader(b))
+}
+
+// PutReader streams an asset from r into the store and returns its sha256,
+// enforcing MaxVideoBytes for videos and MaxBytes for images and snippets.
+func (s *Store) PutReader(r io.Reader) (string, error) {
+	var head [512]byte
+	n, err := io.ReadFull(r, head[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", fmt.Errorf("read asset header: %w", err)
 	}
-	if ct := http.DetectContentType(b); !strings.HasPrefix(ct, "image/") && !isSnippet(b) {
-		return "", fmt.Errorf("%w: detected %s", ErrUnsupported, ct)
+	prefix := head[:n]
+	ct := Sniff(prefix)
+	isVideo := strings.HasPrefix(ct, "video/")
+	isImage := strings.HasPrefix(ct, "image/")
+	if !isImage && !isVideo {
+		rest, err := io.ReadAll(io.LimitReader(r, int64(MaxBytes-len(prefix))+1))
+		if err != nil {
+			return "", fmt.Errorf("read asset: %w", err)
+		}
+		b := make([]byte, len(prefix)+len(rest))
+		copy(b, prefix)
+		copy(b[len(prefix):], rest)
+		if len(b) > MaxBytes {
+			return "", fmt.Errorf("%w: %d bytes, exceeds %d", ErrTooLarge, len(b), MaxBytes)
+		}
+		if !isSnippet(b) {
+			return "", fmt.Errorf("%w: detected %s", ErrUnsupported, ct)
+		}
+		return s.writeBytes(b)
 	}
+	limit := int64(MaxBytes)
+	if isVideo {
+		limit = MaxVideoBytes
+	}
+	return s.streamToStore(prefix, r, limit)
+}
+
+func (s *Store) writeBytes(b []byte) (string, error) {
 	sha := SHA(b)
 	path := filepath.Join(s.dir, sha)
 	if _, err := os.Stat(path); err == nil {
-		now := time.Now()
-		if err := os.Chtimes(path, now, now); err != nil {
-			return "", fmt.Errorf("refresh asset %s mtime: %w", sha, err)
+		if err := touchAsset(path, sha); err != nil {
+			return "", err
 		}
 		return sha, nil
 	}
@@ -124,26 +200,103 @@ func (s *Store) Put(b []byte) (string, error) {
 	return sha, nil
 }
 
-// Get returns a stored asset's bytes and content type: the detected image type,
-// or SnippetType for a snippet. A malformed sha
-// is ErrNotFound before any filesystem lookup, so a path traversal can never
-// reach the disk.
-func (s *Store) Get(sha string) ([]byte, string, error) {
+func (s *Store) streamToStore(prefix []byte, r io.Reader, limit int64) (string, error) {
+	tmp, err := os.CreateTemp(s.dir, ".put-*")
+	if err != nil {
+		return "", fmt.Errorf("create temp asset: %w", err)
+	}
+	tmpPath := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	h := sha256.New()
+	mw := io.MultiWriter(tmp, h)
+	if _, err := mw.Write(prefix); err != nil {
+		return "", fmt.Errorf("write temp asset: %w", err)
+	}
+	copied, err := io.Copy(mw, io.LimitReader(r, limit-int64(len(prefix))+1))
+	if err != nil {
+		return "", fmt.Errorf("stream asset: %w", err)
+	}
+	if int64(len(prefix))+copied > limit {
+		return "", fmt.Errorf("%w: exceeds %d bytes", ErrTooLarge, limit)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close temp asset: %w", err)
+	}
+
+	sha := hex.EncodeToString(h.Sum(nil))
+	dst := filepath.Join(s.dir, sha)
+	if _, err := os.Stat(dst); err == nil {
+		if err := touchAsset(dst, sha); err != nil {
+			return "", err
+		}
+		return sha, nil
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return "", fmt.Errorf("commit asset %s: %w", sha, err)
+	}
+	committed = true
+	return sha, nil
+}
+
+func touchAsset(path, sha string) error {
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil {
+		return fmt.Errorf("refresh asset %s mtime: %w", sha, err)
+	}
+	return nil
+}
+
+// Open returns a seekable handle to a stored asset and its detected content
+// type: the detected image or video type, or SnippetType for a snippet.
+func (s *Store) Open(sha string) (*os.File, string, error) {
 	if !shaPattern.MatchString(sha) {
 		return nil, "", ErrNotFound
 	}
 	//nolint:gosec // G304: sha is validated to 64 lowercase hex above, so no user-controlled path element reaches the join.
-	b, err := os.ReadFile(filepath.Join(s.dir, sha))
+	f, err := os.Open(filepath.Join(s.dir, sha))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", ErrNotFound
 	}
 	if err != nil {
+		return nil, "", fmt.Errorf("open asset %s: %w", sha, err)
+	}
+	var head [512]byte
+	n, err := io.ReadFull(f, head[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		_ = f.Close()
 		return nil, "", fmt.Errorf("read asset %s: %w", sha, err)
 	}
-	if ct := http.DetectContentType(b); strings.HasPrefix(ct, "image/") {
-		return b, ct, nil
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, "", fmt.Errorf("seek asset %s: %w", sha, err)
 	}
-	return b, SnippetType, nil
+	ct := Sniff(head[:n])
+	if !strings.HasPrefix(ct, "image/") && !strings.HasPrefix(ct, "video/") {
+		ct = SnippetType
+	}
+	return f, ct, nil
+}
+
+// Get returns a stored asset's bytes and content type: the detected image or
+// video type, or SnippetType for a snippet.
+func (s *Store) Get(sha string) ([]byte, string, error) {
+	f, ct, err := s.Open(sha)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return nil, "", fmt.Errorf("read asset %s: %w", sha, err)
+	}
+	return b, ct, nil
 }
 
 // Sweep deletes every stored asset absent from keep whose mtime predates

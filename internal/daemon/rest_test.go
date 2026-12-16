@@ -596,8 +596,8 @@ func TestAssetRejectsNonImage(t *testing.T) {
 	if w.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("status = %d, want 415 (body %q)", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "neither an image nor a snippet") {
-		t.Fatalf("body = %q, want 'neither an image nor a snippet'", w.Body.String())
+	if !strings.Contains(w.Body.String(), "not an image, video, or snippet") {
+		t.Fatalf("body = %q, want 'not an image, video, or snippet'", w.Body.String())
 	}
 }
 
@@ -618,6 +618,7 @@ func TestAssetContentTypeGate(t *testing.T) {
 		{"missing content type rejected", "", http.StatusUnsupportedMediaType},
 		{"octet-stream accepted", "application/octet-stream", http.StatusOK},
 		{"image type accepted", "image/png", http.StatusOK},
+		{"video type accepted", "video/mp4", http.StatusOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -643,6 +644,77 @@ func TestAssetCap(t *testing.T) {
 	h.rs.handlePutAsset(w, req)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413", w.Code)
+	}
+}
+
+func TestAssetVideoRangeRequests(t *testing.T) {
+	h := newRestHarness(t)
+	payload := append([]byte{
+		0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x02, 0x00, 'm', 'p', '4', '1',
+	}, []byte("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")...)
+
+	putReq := httptest.NewRequest(http.MethodPost, "/api/assets", bytes.NewReader(payload))
+	putReq.Header.Set("Content-Type", "video/mp4")
+	putW := httptest.NewRecorder()
+	h.rs.handlePutAsset(putW, putReq)
+	if putW.Code != http.StatusOK {
+		t.Fatalf("put status = %d (%s)", putW.Code, putW.Body.String())
+	}
+	var put struct{ Asset, Sha string }
+	if err := json.Unmarshal(putW.Body.Bytes(), &put); err != nil {
+		t.Fatalf("decode put: %v", err)
+	}
+
+	mux := h.mux()
+
+	fullReq := httptest.NewRequest(http.MethodGet, "/assets/"+put.Sha, nil)
+	fullW := httptest.NewRecorder()
+	mux.ServeHTTP(fullW, fullReq)
+	if fullW.Code != http.StatusOK {
+		t.Fatalf("full status = %d, want 200", fullW.Code)
+	}
+	if ct := fullW.Header().Get("Content-Type"); ct != "video/mp4" {
+		t.Fatalf("content-type = %q, want video/mp4", ct)
+	}
+	if ar := fullW.Header().Get("Accept-Ranges"); ar != "bytes" {
+		t.Fatalf("accept-ranges = %q, want bytes", ar)
+	}
+	if !bytes.Equal(fullW.Body.Bytes(), payload) {
+		t.Fatal("full body mismatch")
+	}
+
+	partReq := httptest.NewRequest(http.MethodGet, "/assets/"+put.Sha, nil)
+	partReq.Header.Set("Range", "bytes=10-29")
+	partW := httptest.NewRecorder()
+	mux.ServeHTTP(partW, partReq)
+	if partW.Code != http.StatusPartialContent {
+		t.Fatalf("partial status = %d, want 206", partW.Code)
+	}
+	wantCR := fmt.Sprintf("bytes 10-29/%d", len(payload))
+	if cr := partW.Header().Get("Content-Range"); cr != wantCR {
+		t.Fatalf("content-range = %q, want %q", cr, wantCR)
+	}
+	if !bytes.Equal(partW.Body.Bytes(), payload[10:30]) {
+		t.Fatalf("partial body = %q, want %q", partW.Body.Bytes(), payload[10:30])
+	}
+
+	tailReq := httptest.NewRequest(http.MethodGet, "/assets/"+put.Sha, nil)
+	tailReq.Header.Set("Range", fmt.Sprintf("bytes=%d-", len(payload)-10))
+	tailW := httptest.NewRecorder()
+	mux.ServeHTTP(tailW, tailReq)
+	if tailW.Code != http.StatusPartialContent {
+		t.Fatalf("tail status = %d, want 206", tailW.Code)
+	}
+	if !bytes.Equal(tailW.Body.Bytes(), payload[len(payload)-10:]) {
+		t.Fatalf("tail body mismatch")
+	}
+
+	badReq := httptest.NewRequest(http.MethodGet, "/assets/"+put.Sha, nil)
+	badReq.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", len(payload)+10, len(payload)+20))
+	badW := httptest.NewRecorder()
+	mux.ServeHTTP(badW, badReq)
+	if badW.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("bad range status = %d, want 416", badW.Code)
 	}
 }
 
