@@ -1,7 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "ui.page",
-  "description": "A cc-ui page document rendered via <cc-page>.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -827,6 +825,9 @@
         "arg": {
           "type": "string"
         },
+        "description": {
+          "type": "string"
+        },
         "ok": {
           "type": "boolean"
         },
@@ -844,6 +845,450 @@
           "type": "string"
         },
         "output": {
+          "type": "string"
+        }
+      }
+    },
+    "videoChapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "label"
+      ],
+      "properties": {
+        "at": {
+          "type": "number",
+          "minimum": 0
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "beforeAfterImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "alt"
+      ],
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caption": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "prLead": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "why": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        },
+        "downstream": {
+          "type": "string"
+        }
+      }
+    },
+    "prSections": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "refresher": {
+          "type": "string"
+        },
+        "stored_data": {
+          "type": "string"
+        },
+        "surprise": {
+          "type": "string"
+        },
+        "hate_most": {
+          "type": "string"
+        },
+        "show_me": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "port": {
+          "type": "string"
+        },
+        "staging": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        }
+      }
+    },
+    "prMediaItem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "src"
+          ],
+          "properties": {
+            "kind": {
+              "const": "video"
+            },
+            "src": {
+              "type": "string",
+              "minLength": 1
+            },
+            "poster": {
+              "type": "string",
+              "minLength": 1
+            },
+            "alt": {
+              "type": "string"
+            },
+            "caption": {
+              "type": "string"
+            },
+            "chapters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/videoChapter"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "src",
+            "alt"
+          ],
+          "properties": {
+            "kind": {
+              "const": "image"
+            },
+            "src": {
+              "type": "string",
+              "minLength": 1
+            },
+            "alt": {
+              "type": "string",
+              "minLength": 1
+            },
+            "caption": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "prDiagramItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "arch"
+          ]
+        },
+        {
+          "required": [
+            "source"
+          ]
+        }
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "caption": {
+          "type": "string"
+        },
+        "arch": {
+          "$ref": "#/$defs/archDoc"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "mermaid",
+            "dot"
+          ]
+        }
+      }
+    },
+    "prCheckItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "state"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "prChecksSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail",
+            "pending",
+            "none"
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prCheckItem"
+          }
+        }
+      }
+    },
+    "prChecks": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail",
+            "pending",
+            "none"
+          ]
+        },
+        {
+          "$ref": "#/$defs/prChecksSummary"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "prReviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "author",
+        "state"
+      ],
+      "properties": {
+        "author": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "prReviewDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "changes",
+            "stale",
+            "pending",
+            "none"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "reviewers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prReviewer"
+          }
+        }
+      }
+    },
+    "prReview": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "approved",
+            "changes",
+            "stale",
+            "none"
+          ]
+        },
+        {
+          "$ref": "#/$defs/prReviewDetail"
+        }
+      ]
+    },
+    "prStackItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "key"
+          ]
+        },
+        {
+          "required": [
+            "number"
+          ]
+        },
+        {
+          "required": [
+            "title"
+          ]
+        }
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      }
+    },
+    "prStack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "decides": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prStackItem"
+          }
+        }
+      }
+    },
+    "prAnswered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "type": "number"
+        },
+        "head": {
+          "type": "string",
+          "minLength": 1
+        },
+        "error": {
           "type": "string"
         }
       }
@@ -1132,12 +1577,29 @@
               "minLength": 1
             },
             "before": {
-              "type": "string",
-              "minLength": 1
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "$ref": "#/$defs/beforeAfterImage"
+                }
+              ]
             },
             "after": {
-              "type": "string",
-              "minLength": 1
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "$ref": "#/$defs/beforeAfterImage"
+                }
+              ]
+            },
+            "caption": {
+              "type": "string"
             }
           }
         },
@@ -1297,8 +1759,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "kind",
-            "change"
+            "kind"
           ],
           "properties": {
             "kind": {
@@ -1324,6 +1785,266 @@
             "change": {
               "type": "string",
               "minLength": 1
+            },
+            "scope": {
+              "$ref": "#/$defs/scope"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "repo": {
+              "type": "string",
+              "minLength": 1
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "card": {
+              "type": "string",
+              "minLength": 1
+            },
+            "headline": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "href": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string",
+              "minLength": 1
+            },
+            "base": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "head": {
+              "type": "string",
+              "minLength": 1
+            },
+            "askedHead": {
+              "type": "string",
+              "minLength": 1
+            },
+            "carried": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "status": {
+              "type": "string"
+            },
+            "tone": {
+              "type": "string",
+              "enum": [
+                "plain",
+                "good",
+                "warn",
+                "bad"
+              ]
+            },
+            "checks": {
+              "$ref": "#/$defs/prChecks"
+            },
+            "review": {
+              "$ref": "#/$defs/prReview"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "answered": {
+              "$ref": "#/$defs/prAnswered"
+            },
+            "lead": {
+              "$ref": "#/$defs/prLead"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "blocker": {
+              "type": "string"
+            },
+            "sections": {
+              "$ref": "#/$defs/prSections"
+            },
+            "media": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/prMediaItem"
+              }
+            },
+            "diagrams": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/prDiagramItem"
+              }
+            },
+            "stack": {
+              "$ref": "#/$defs/prStack"
+            },
+            "files": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additions": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "deletions": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "changedFiles": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "refused": {
+              "type": "string"
+            },
+            "since": {
+              "type": "number"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "change"
+              ]
+            },
+            {
+              "required": [
+                "repo",
+                "number"
+              ]
+            },
+            {
+              "required": [
+                "key"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "src"
+          ],
+          "properties": {
+            "kind": {
+              "const": "video"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "fold": {
+              "type": "boolean"
+            },
+            "group": {
+              "type": "string",
+              "minLength": 1
+            },
+            "src": {
+              "type": "string",
+              "minLength": 1
+            },
+            "poster": {
+              "type": "string",
+              "minLength": 1
+            },
+            "alt": {
+              "type": "string"
+            },
+            "caption": {
+              "type": "string"
+            },
+            "chapters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/videoChapter"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "src",
+            "alt"
+          ],
+          "properties": {
+            "kind": {
+              "const": "image"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "fold": {
+              "type": "boolean"
+            },
+            "group": {
+              "type": "string",
+              "minLength": 1
+            },
+            "src": {
+              "type": "string",
+              "minLength": 1
+            },
+            "alt": {
+              "type": "string",
+              "minLength": 1
+            },
+            "caption": {
+              "type": "string"
             }
           }
         },
@@ -2111,5 +2832,7 @@
         }
       ]
     }
-  }
+  },
+  "title": "ui.page",
+  "description": "A cc-ui page document rendered via <cc-page>."
 }

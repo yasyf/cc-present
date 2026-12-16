@@ -111,14 +111,16 @@ func init() {
 			validate: func(b Block) error { return validateRecord(b.(*Record)) },
 		},
 		"pr": {
-			decode:   decodeLeaf[PR],
-			validate: func(b Block) error { return validatePR(b.(*PR)) },
-			markdown: func(b Block, f func(*string)) { f(&b.(*PR).Summary) },
+			decode:    decodeLeaf[PR],
+			validate:  func(b Block) error { return validatePR(b.(*PR)) },
+			assetSrcs: func(b Block) []*string { return prAssetSrcs(b.(*PR)) },
+			markdown:  func(b Block, f func(*string)) { f(&b.(*PR).Summary) },
 		},
 		"pr-groups": {
-			decode:   decodeLeaf[PRGroups],
-			validate: func(b Block) error { return validatePRGroups(b.(*PRGroups)) },
-			markdown: func(b Block, f func(*string)) { prGroupsMarkdown(b.(*PRGroups), f) },
+			decode:    decodeLeaf[PRGroups],
+			validate:  func(b Block) error { return validatePRGroups(b.(*PRGroups)) },
+			assetSrcs: func(b Block) []*string { return prGroupsAssetSrcs(b.(*PRGroups)) },
+			markdown:  func(b Block, f func(*string)) { prGroupsMarkdown(b.(*PRGroups), f) },
 		},
 	}
 }
@@ -176,6 +178,25 @@ func choiceMarkdown(c *Choice, f func(*string)) {
 		f(&o.Md)
 		detailMarkdown(o.Detail, f)
 	}
+}
+
+func prAssetSrcs(p *PR) []*string {
+	if p.Poster == "" {
+		return nil
+	}
+	return []*string{&p.Poster}
+}
+
+func prGroupsAssetSrcs(g *PRGroups) []*string {
+	var ptrs []*string
+	for i := range g.Groups {
+		for j := range g.Groups[i].PRs {
+			if g.Groups[i].PRs[j].Poster != "" {
+				ptrs = append(ptrs, &g.Groups[i].PRs[j].Poster)
+			}
+		}
+	}
+	return ptrs
 }
 
 func prGroupsMarkdown(g *PRGroups, f func(*string)) {

@@ -540,6 +540,8 @@ type PR struct {
 	Risk    string   `json:"risk,omitempty"`
 	Blocker string   `json:"blocker,omitempty"`
 	Tap     bool     `json:"tap,omitempty"`
+	Video   string   `json:"video,omitempty"`
+	Poster  string   `json:"poster,omitempty"`
 }
 
 // PRGroups is a set of GitHub pull requests in one repo, grouped by what they
@@ -582,6 +584,8 @@ type PRRow struct {
 	Carried []string      `json:"carried,omitempty"`
 	Files   []string      `json:"files,omitempty"`
 	Stack   []StackMember `json:"stack,omitempty"`
+	Video   string        `json:"video,omitempty"`
+	Poster  string        `json:"poster,omitempty"`
 }
 
 // StackMember is a pull request a row stands for, at the head a verdict on the
@@ -1496,22 +1500,49 @@ func validateImage(i *Image) error {
 	if i.Alt == "" {
 		return fmt.Errorf("image %q: alt must not be empty", i.ID)
 	}
+	if err := validateImageSrc(i.Src); err != nil {
+		return fmt.Errorf("image %q: %w", i.ID, err)
+	}
+	return nil
+}
+
+func validateImageSrc(src string) error {
 	switch {
-	case strings.HasPrefix(i.Src, "https://"):
+	case strings.HasPrefix(src, "https://"):
 		return nil
-	case strings.HasPrefix(i.Src, "asset:"):
-		if !assetSHAPattern.MatchString(i.Src) {
-			return fmt.Errorf("image %q: asset src must be asset:<64-hex-sha256>, got %q", i.ID, i.Src)
+	case strings.HasPrefix(src, "asset:"):
+		if !assetSHAPattern.MatchString(src) {
+			return fmt.Errorf("asset src must be asset:<64-hex-sha256>, got %q", src)
 		}
 		return nil
-	case strings.HasPrefix(i.Src, "data:"):
-		if len(i.Src) > MaxDataURIBytes {
-			return fmt.Errorf("image %q: data URI is %d bytes, exceeds %d", i.ID, len(i.Src), MaxDataURIBytes)
+	case strings.HasPrefix(src, "data:"):
+		if len(src) > MaxDataURIBytes {
+			return fmt.Errorf("data URI is %d bytes, exceeds %d", len(src), MaxDataURIBytes)
 		}
 		return nil
 	default:
-		return fmt.Errorf("image %q: src must be https://, asset:<sha256>, or data:, got %q", i.ID, i.Src)
+		return fmt.Errorf("src must be https://, asset:<sha256>, or data:, got %q", src)
 	}
+}
+
+func validateMediaURL(raw string) error {
+	if isMultiline(raw) {
+		return errors.New("video must be a single line")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("video url %q is not a valid URL: %w", raw, err)
+	}
+	if u.Scheme != "https" || u.Hostname() == "" {
+		return fmt.Errorf("video url must be https with a host, got %q", raw)
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("video url has an invalid port %q (must be 1-65535)", port)
+		}
+	}
+	return nil
 }
 
 func validateTable(t *Table) error {
@@ -1849,6 +1880,16 @@ func validatePRRow(r *PRRow) error {
 			return fmt.Errorf("files pattern %q is not a valid glob", f)
 		}
 	}
+	if r.Video != "" {
+		if err := validateMediaURL(r.Video); err != nil {
+			return err
+		}
+	}
+	if r.Poster != "" {
+		if err := validateImageSrc(r.Poster); err != nil {
+			return fmt.Errorf("poster: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -1873,6 +1914,16 @@ func validatePR(p *PR) error {
 	for _, f := range p.Files {
 		if _, err := path.Match(f, ""); f == "" || err != nil {
 			return fmt.Errorf("pr %q: files pattern %q is not a valid glob", p.ID, f)
+		}
+	}
+	if p.Video != "" {
+		if err := validateMediaURL(p.Video); err != nil {
+			return fmt.Errorf("pr %q: %w", p.ID, err)
+		}
+	}
+	if p.Poster != "" {
+		if err := validateImageSrc(p.Poster); err != nil {
+			return fmt.Errorf("pr %q: poster: %w", p.ID, err)
 		}
 	}
 	return nil

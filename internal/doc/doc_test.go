@@ -1097,3 +1097,50 @@ func TestDropCommentsLeavesNoCommentInAnyWordHeReads(t *testing.T) {
 		t.Errorf("a code block's own text went: %s", got)
 	}
 }
+
+func TestPRAndPRRowDemoVideoAndPosterValidation(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	tests := []struct {
+		name, raw, wantErr string
+	}{
+		{
+			name: "pr with https video and asset poster",
+			raw:  docWith(`{"id":"p1","type":"pr","repo":"acme/app","number":7,"video":"https://cdn.example.com/demo.webm","poster":"asset:` + sha + `"}`),
+		},
+		{
+			name:    "pr rejects non-https video",
+			raw:     docWith(`{"id":"p1","type":"pr","repo":"acme/app","number":7,"video":"http://cdn.example.com/demo.webm"}`),
+			wantErr: "video url must be https",
+		},
+		{
+			name:    "pr rejects bad poster",
+			raw:     docWith(`{"id":"p1","type":"pr","repo":"acme/app","number":7,"poster":"asset:notasha"}`),
+			wantErr: "poster: asset src",
+		},
+		{
+			name: "pr-groups row with video and https poster",
+			raw: docWith(`{"id":"pg","type":"pr-groups","repo":"acme/app","groups":[{"id":"g1","title":"UI","summary":"Updates UI.","prs":[` +
+				`{"number":41,"head":"abc1234","title":"Fix","change":"C","plan":"P","risk":"R","review":"Green","blocker":"None","video":"https://cdn.example.com/d.mp4","poster":"https://cdn.example.com/p.png"}]}]}`),
+		},
+		{
+			name: "pr-groups row rejects http video",
+			raw: docWith(`{"id":"pg","type":"pr-groups","repo":"acme/app","groups":[{"id":"g1","title":"UI","summary":"Updates UI.","prs":[` +
+				`{"number":41,"head":"abc1234","title":"Fix","change":"C","plan":"P","risk":"R","review":"Green","blocker":"None","video":"ftp://cdn.example.com/d.mp4"}]}]}`),
+			wantErr: "video url must be https",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parse(tt.raw)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}

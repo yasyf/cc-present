@@ -1,7 +1,7 @@
 # ui pack blocks
 
 The `ui` pack renders a [cc-ui](https://github.com/yasyf/cc-ui) page document
-inside a board via the `<cc-page>` custom element from the `cc-ui` v0.4.0 package.
+inside a board via the `<cc-page>` custom element from the `cc-ui` v0.5.0 package.
 
 `ui.page` is interactive and optional: clicks on decision and PR card options,
 inline ask forms, and named inputs forward back to the session as
@@ -20,7 +20,7 @@ to omit `<cc-page>`'s `<h1>`.
 | `title` | string | yes | Page heading (1 to 150 chars). |
 | `summary` | string | no | Intro sentence under the heading. |
 | `glance` | object | no | Status banner: `{tone, status, next, changed?, why?}` (`tone`: `plain`, `good`, `warn`, `bad`). |
-| `blocks` | array | yes | One or more cc-ui blocks (`text`, `story`, `callout`, `risk`, `compare`, `before_after`, `table`, `options`, `status`, `change`, `diagram`, `chart`, `code`, `diff`, `tasks`, `cards`, `live`, `progress`, `path`, `timeline`, `run`, `custom`). |
+| `blocks` | array | yes | One or more cc-ui blocks (`text`, `story`, `callout`, `risk`, `compare`, `before_after`, `table`, `options`, `status`, `change`, `diagram`, `chart`, `code`, `diff`, `video`, `image`, `tasks`, `cards`, `live`, `progress`, `path`, `timeline`, `run`, `custom`). |
 | `rows` | object | no | Optional scope-to-rows map assigned to `<cc-page>.rows` for queue and live blocks. |
 | `headless` | boolean | no | Sets the `headless` attribute on `<cc-page>` so the enclosing card supplies the heading. |
 

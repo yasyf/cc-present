@@ -1,42 +1,54 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useGroupReadOnly } from '@cc-interact/react';
 import type { PRGroup, PRGroups as PRGroupsBlock, PRRow } from '../schema';
 import type { Decision, Interactions } from '../events';
+import { useSubject } from '../api';
 import { draftStore, useDrafts } from '../drafts';
 import { usePresent } from '../present';
 import { useDecidable } from '../keyboard';
-import { renderInlineMarkdown, renderMarkdown } from '../markdown';
+import { renderInlineMarkdown } from '../markdown';
+import { buildPRRowChange, fetchPR, type PRLive } from '../pr';
 import {
   allRows,
   approveGroup,
   givenLine,
   prRowId,
   rowVerdict,
-  shortHead,
-  staleLine,
   tally,
   toggleEntry,
   type VerdictEntry,
 } from '../prgroups';
+import { uuid } from '../uuid';
 import { Button } from './Button';
-import { PRView } from './PRView';
+import { CCPRCard } from './CCPRCard';
+import { PRFiles, prQueryKey } from './PRView';
 
 const ROW_NOTES = 'row-notes';
+const STATE_LABEL = { approved: 'Approved', held: 'Held' } as const;
 
-const FIELDS: readonly { key: 'change' | 'plan' | 'risk' | 'review' | 'blocker'; label: string }[] = [
-  { key: 'change', label: 'What changes' },
-  { key: 'plan', label: 'Against the plan' },
-  { key: 'risk', label: 'Risk' },
-  { key: 'review', label: 'Review and CI' },
-  { key: 'blocker', label: 'Blocks landing' },
-];
+function useVisible(ref: RefObject<HTMLElement | null>): boolean {
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (visible) return;
+    const node = ref.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '300px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref, visible]);
+  return visible;
+}
 
-// PRGroups renders the pull requests still waiting on the human, grouped by what
-// they change, one column at any width. Each row shows its five merge facts and an
-// Approve or Hold verdict pinned to the row's head; a tap on the row expands its
-// full text and the live PR in place. A verdict given at an older head asks for a
-// new tap. A row whose verdict stands at its head leaves the groups for the
-// collapsed answered list at the bottom.
 export function PRGroups({ block, interactions }: { block: PRGroupsBlock; interactions: Interactions }) {
   const { post, closed, roundOver } = usePresent();
   const readOnly = useGroupReadOnly();
@@ -48,7 +60,6 @@ export function PRGroups({ block, interactions }: { block: PRGroupsBlock; intera
   const rows = all.filter(waiting);
   const groups = block.groups.map((g) => ({ ...g, prs: g.prs.filter(waiting) })).filter((g) => g.prs.length > 0);
   const answered = all.filter((row) => !waiting(row));
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [rowCursor, setRowCursor] = useState(0);
 
   function send(merge: Record<string, VerdictEntry>) {
@@ -56,11 +67,9 @@ export function PRGroups({ block, interactions }: { block: PRGroupsBlock; intera
     return post({ type: 'triage.decided', blockId: block.id, verdicts: merge });
   }
 
-  function toggleOpen(id: string) {
-    const next = new Set(open);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setOpen(next);
+  function ask(rowNumber: number, text: string) {
+    if (locked) return;
+    void post({ type: 'feedback.created', id: uuid(), blockId: block.id, text: `#${rowNumber}: ${text}` });
   }
 
   const { ref, cursor } = useDecidable(block.id, {
@@ -76,10 +85,6 @@ export function PRGroups({ block, interactions }: { block: PRGroupsBlock; intera
     },
     choose: (n) => {
       if (n >= 1 && n <= rows.length) setRowCursor(n - 1);
-    },
-    engage: () => {
-      const row = rows[rowCursor];
-      if (row) toggleOpen(prRowId(row.number));
     },
   });
   const cursorId = cursor && rows[rowCursor] ? prRowId(rows[rowCursor]!.number) : undefined;
@@ -101,10 +106,9 @@ export function PRGroups({ block, interactions }: { block: PRGroupsBlock; intera
           group={group}
           verdicts={verdicts}
           locked={locked}
-          open={open}
           cursorId={cursorId}
           onFocusRow={(id) => setRowCursor(rows.findIndex((r) => prRowId(r.number) === id))}
-          onToggle={toggleOpen}
+          onAsk={ask}
           send={send}
         />
       ))}
@@ -160,14 +164,13 @@ interface GroupProps {
   group: PRGroup;
   verdicts: Record<string, Decision>;
   locked: boolean;
-  open: ReadonlySet<string>;
   cursorId: string | undefined;
   onFocusRow: (id: string) => void;
-  onToggle: (id: string) => void;
+  onAsk: (rowNumber: number, text: string) => void;
   send: (merge: Record<string, VerdictEntry>) => Promise<boolean>;
 }
 
-function Group({ block, group, verdicts, locked, open, cursorId, onFocusRow, onToggle, send }: GroupProps) {
+function Group({ block, group, verdicts, locked, cursorId, onFocusRow, onAsk, send }: GroupProps) {
   return (
     <section className="prg-group" aria-labelledby={`${block.id}-${group.id}`}>
       <header className="prg-group-head">
@@ -194,10 +197,9 @@ function Group({ block, group, verdicts, locked, open, cursorId, onFocusRow, onT
               row={row}
               decision={verdicts[id]}
               locked={locked}
-              expanded={open.has(id)}
               cursored={cursorId === id}
               onFocus={() => onFocusRow(id)}
-              onToggle={() => onToggle(id)}
+              onAsk={(text) => onAsk(row.number, text)}
               send={send}
             />
           );
@@ -212,96 +214,60 @@ interface RowProps {
   row: PRRow;
   decision: Decision | undefined;
   locked: boolean;
-  expanded: boolean;
   cursored: boolean;
   onFocus: () => void;
-  onToggle: () => void;
+  onAsk: (text: string) => void;
   send: (merge: Record<string, VerdictEntry>) => Promise<boolean>;
 }
 
-
-const STATE_LABEL = { approved: 'Approved', held: 'Held', stale: 'Needs your tap', open: 'Waiting on you' } as const;
-
-function Row({ block, row, decision, locked, expanded, cursored, onFocus, onToggle, send }: RowProps) {
+function Row({ block, row, decision, locked, cursored, onFocus, onAsk, send }: RowProps) {
+  const { subject } = useSubject();
+  const itemRef = useRef<HTMLLIElement>(null);
+  const visible = useVisible(itemRef);
   const id = prRowId(row.number);
   const v = rowVerdict(row, decision);
   const state = v.kind === 'stale' ? 'stale' : 'open';
-  const detailId = `${block.id}-row-${id}`;
+
+  const query = useQuery<PRLive, Error>({
+    queryKey: prQueryKey(subject, { id: block.id, repo: block.repo, number: row.number, files: row.files }),
+    queryFn: () => fetchPR(subject, { id: block.id, repo: block.repo, number: row.number }),
+    staleTime: 60_000,
+    retry: false,
+    enabled: visible,
+  });
+
+  const change = useMemo(
+    () => buildPRRowChange(block.repo, row, decision, query.data, locked),
+    [block.repo, row, decision, query.data, locked],
+  );
 
   function decide(target: 'approved' | 'rejected') {
+    if (locked) return;
     void send({ [id]: toggleEntry(row, decision, target) });
   }
 
   return (
-    <li className={`prg-row prg-${state}${expanded ? ' is-open' : ''}${cursored ? ' cursor' : ''}`} data-row={id} onFocus={onFocus}>
-      <button type="button" className="prg-row-head" aria-expanded={expanded} aria-controls={detailId} onClick={onToggle}>
-        <span className="prg-row-line">
-          <span className="prg-num">#{row.number}</span>
-          <span className={`prg-state prg-state-${state}`}>{STATE_LABEL[state]}</span>
-          <span className="prg-caret" aria-hidden>
-            {expanded ? '▾' : '▸'}
-          </span>
-        </span>
-        <span className="prg-title">{row.title}</span>
-      </button>
-
-      <dl className="prg-fields">
-        {FIELDS.filter((f) => row[f.key]).map((f) => (
-          <div key={f.key} className={`prg-field prg-field-${f.key}`}>
-            <dt>{f.label}</dt>
-            <dd dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(row[f.key]) }} />
-          </div>
-        ))}
-      </dl>
-
-      {row.stack && row.stack.length > 0 && (
-        <p className="prg-stack">
-          One tap also decides {row.stack.map((m) => `#${m.number} at ${shortHead(m.head)}`).join(', ')}
-        </p>
-      )}
-
-      {v.kind === 'stale' && (
-        <p className="prg-stale" role="status">
-          {staleLine(row, v.decision)}
-        </p>
-      )}
-
-      <div className="decision-bar prg-verdicts" role="radiogroup" aria-label={`#${row.number} ${row.title}`}>
-        <Button
-          variant="ghost"
-          role="radio"
-          aria-checked={false}
-          disabled={locked}
-          className="verdict verdict-approve"
-          onClick={() => decide('approved')}
-        >
-          <span className="verdict-glyph" aria-hidden>
-            ✓
-          </span>
-          Approve
-        </Button>
-        <Button
-          variant="ghost"
-          role="radio"
-          aria-checked={false}
-          disabled={locked}
-          className="verdict verdict-hold"
-          onClick={() => decide('rejected')}
-        >
-          <span className="verdict-glyph" aria-hidden>
-            ‖
-          </span>
-          Hold
-        </Button>
-      </div>
-
+    <li
+      ref={itemRef}
+      className={`prg-row prg-${state}${cursored ? ' cursor' : ''}`}
+      data-row={id}
+      onFocus={onFocus}
+    >
+      <CCPRCard
+        block={change}
+        onAnswer={
+          locked
+            ? undefined
+            : (label) => {
+                if (label === 'Approve') decide('approved');
+                else if (label === 'Hold') decide('rejected');
+              }
+        }
+        onAsk={locked ? undefined : onAsk}
+      />
       {decision?.note && <p className="prg-note">{decision.note}</p>}
-
-      {expanded && (
-        <div className="prg-detail" id={detailId}>
-          {row.md && <div className="prose markdown-block prg-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(row.md) }} />}
-          <PRView block={{ id: block.id, type: 'pr', repo: block.repo, number: row.number, files: row.files }} />
-        </div>
+      {query.data && query.data.files.length > 0 && (
+        <PRFiles pr={query.data} filtered={(row.files?.length ?? 0) > 0} />
       )}
     </li>
   );

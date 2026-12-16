@@ -133,3 +133,38 @@ func TestDryRunFlow(t *testing.T) {
 		t.Fatalf("dry-run .env = (%q, %v), want (%q, false)", msg, ok, want)
 	}
 }
+
+func TestInlineImagesRewritesPRAndPRGroupsPostersOnly(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\nposter")
+	path := writeImage(t, png)
+	want := "asset:" + assets.SHA(png)
+	video := "https://cdn.example.com/demo.webm"
+
+	prRaw := fmt.Sprintf(`{"id":"p1","type":"pr","repo":"acme/app","number":7,"video":%q,"poster":%q}`, video, path)
+	prBlk, err := doc.DecodeBlock(json.RawMessage(prRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inlineImages([]doc.Block{prBlk}, localUploader); err != nil {
+		t.Fatal(err)
+	}
+	pr := prBlk.(*doc.PR)
+	if pr.Poster != want || pr.Video != video {
+		t.Fatalf("pr = (poster=%q video=%q), want (%q, %q)", pr.Poster, pr.Video, want, video)
+	}
+
+	pgRaw := fmt.Sprintf(`{"id":"pg","type":"pr-groups","repo":"acme/app","groups":[{"id":"g1","title":"UI","summary":"S.","prs":[`+
+		`{"number":41,"head":"abc1234","title":"Fix","change":"C","plan":"P","risk":"R","review":"Green","blocker":"None","video":%q,"poster":%q},`+
+		`{"number":42,"head":"def5678","title":"No poster","change":"C","plan":"P","risk":"R","review":"Green","blocker":"None"}]}]}`, video, path)
+	pgBlk, err := doc.DecodeBlock(json.RawMessage(pgRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inlineImages([]doc.Block{pgBlk}, localUploader); err != nil {
+		t.Fatal(err)
+	}
+	rows := pgBlk.(*doc.PRGroups).Groups[0].PRs
+	if rows[0].Poster != want || rows[0].Video != video || rows[1].Poster != "" {
+		t.Fatalf("rows = %+v, want row 0 poster inlined and row 1 untouched", rows)
+	}
+}
