@@ -2117,7 +2117,7 @@ func TestShow(t *testing.T) {
 		if !replaced.OK || replaced.SubjectID == board.SubjectID {
 			t.Fatalf("show --replace = (ok=%v err=%q subject=%q), want fresh artifact", replaced.OK, replaced.Error, replaced.SubjectID)
 		}
-		if reply := handleClose(h.hc(body{})); !reply.OK {
+		if reply := handleClose(h.hc(body{}), h.assets); !reply.OK {
 			t.Fatalf("close: %s", reply.Error)
 		}
 		afterClose := handleShow(h.hc(body{Title: "Pricing", Block: json.RawMessage(pageTwo)}), showPacks{}, nilDisplay, noChannel)
