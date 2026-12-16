@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	ccd "github.com/yasyf/cc-interact/daemon"
 	ccevent "github.com/yasyf/cc-interact/event"
@@ -2020,14 +2021,26 @@ func TestShow(t *testing.T) {
 		if !page.OK || page.SubjectID != disp.SubjectID {
 			t.Fatalf("show over display: ok=%v err=%q subject=%q want %q", page.OK, page.Error, page.SubjectID, disp.SubjectID)
 		}
-		if _, err := h.cc.AppendEvent(context.Background(), &ccevent.Event{
-			SubjectID: disp.SubjectID,
-			Origin:    ccevent.OriginHuman,
-			Type:      EventPackInteraction,
-			Payload:   json.RawMessage(`{"blockId":"page-one-11111111","payload":{"kind":"action"}}`),
-		}); err != nil {
-			t.Fatalf("append interaction: %v", err)
+		interact := func(blockID string) {
+			if _, err := appendEvent(context.Background(), h.cc.AppendEvent, &ccevent.Event{
+				SubjectID: disp.SubjectID,
+				Origin:    ccevent.OriginHuman,
+				Type:      EventPackInteraction,
+				Payload:   json.RawMessage(fmt.Sprintf(`{"blockId":%q,"payload":{"kind":"action"}}`, blockID)),
+			}); err != nil {
+				t.Fatalf("append interaction: %v", err)
+			}
+			board := boardFor(h.cc.DB(), disp.SubjectID)
+			board.mu.Lock()
+			board.touching[blockID] = time.Now()
+			board.mu.Unlock()
 		}
+		interact("page-one-11111111")
+		next := handleShow(h.hc(body{Title: "Pricing notes", Block: json.RawMessage(pageTwo)}), showPacks{}, nilDisplay, noChannel)
+		if !next.OK || next.SubjectID != disp.SubjectID {
+			t.Fatalf("show over interacted shown page: ok=%v err=%q subject=%q want %q", next.OK, next.Error, next.SubjectID, disp.SubjectID)
+		}
+		interact("page-two-22222222")
 		back := handleStart(h.hc(body{Doc: json.RawMessage(displayDoc)}), showPacks{}, nilDisplay, noChannel)
 		if !back.OK || back.SubjectID != disp.SubjectID {
 			t.Fatalf("display over interacted shown page: ok=%v err=%q subject=%q want %q", back.OK, back.Error, back.SubjectID, disp.SubjectID)

@@ -460,7 +460,7 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	}
 	gate.touching, gate.withdrawn = board.touching, board.withdrawn
 	if displayPage(d) && shownPage(st.Doc) {
-		gate.touches = touches{}
+		gate.touches, gate.touching = nil, nil
 	}
 	raw, warnings, err := gate.admitDoc(d, raw)
 	if err != nil {
