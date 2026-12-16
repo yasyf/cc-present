@@ -278,4 +278,60 @@ describe('PRGroups', () => {
     expect(rowEl(8).querySelector('cc-page')?.hasAttribute('data-no-ask')).toBe(true);
     expect(container.textContent).not.toContain('Approve all in this group');
   });
+
+  it('draws the blocker box neutrally and reports passing checks without counting skipped checks as missing', async () => {
+    const liveRow: PRLive = {
+      repo: 'a/b',
+      number: 8,
+      title: 'Title 8',
+      url: 'https://github.com/a/b/pull/8',
+      author: 'yasyf',
+      state: 'open',
+      base: 'main',
+      head: 'feat-8',
+      headSha: 'abc1234999999',
+      additions: 10,
+      deletions: 2,
+      changedFiles: 1,
+      checks: {
+        state: 'success',
+        total: 10,
+        passed: 4,
+        failed: 0,
+        pending: 0,
+        skipped: 6,
+        items: [
+          { name: 'go', state: 'pass' },
+          { name: 'web', state: 'pass' },
+          { name: 'swift', state: 'skipped' },
+        ],
+      },
+      reviewDecision: 'approved',
+      reviews: [{ author: 'rev', state: 'approved' }],
+      labels: [],
+      files: [],
+      fetchedAt: new Date().toISOString(),
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(liveRow), { status: 200 })));
+    const onlyTap: PRGroupsBlock = {
+      ...block,
+      groups: [{ ...block.groups[0]!, prs: [{ ...row(8, 'abc1234'), blocker: 'Only your tap.' }] }],
+    };
+    render(withVerdicts({}), {}, onlyTap);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const shadow = rowShadow(8);
+    const chip = shadow.querySelector('.cc-facts .cc-fact.tone-good');
+    expect(chip?.textContent).toBe('4/4 checks');
+    expect(shadow.textContent).not.toContain('4/10 checks');
+    const patchCSS = [...shadow.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n');
+    expect(patchCSS).toContain('.cc-pr-alert.tone-bad { border-color: var(--cc-line); border-left-color: var(--cc-line); background: var(--cc-panel); }');
+  });
 });

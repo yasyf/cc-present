@@ -174,9 +174,10 @@ function mapChecks(checks: PRChecks | undefined): PrChecksSummary | undefined {
     ? checks.items.map((it) => ({ name: it.name, state: it.state, ...(it.url ? { url: it.url } : {}) }))
     : undefined;
   if (checks.total === 0 && !items?.length) return undefined;
+  const total = Math.max(0, checks.total - checks.skipped);
   return {
     state: mapCheckState(checks.state),
-    total: checks.total,
+    total,
     passed: checks.passed,
     failed: checks.failed,
     pending: checks.pending,
