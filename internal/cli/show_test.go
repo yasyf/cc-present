@@ -204,17 +204,19 @@ func TestValidateShowPage(t *testing.T) {
 
 	validRaw := fmt.Sprintf(`{
 		"title": "Release walkthrough",
-		"glance": {"tone": "good", "status": "Ready", "next": "Review clip"},
+		"glance": {"tone": "info", "status": "Ready", "next": "Review clip"},
 		"blocks": [
+			{"kind": "callout", "tone": "info", "text": "Checklist includes queued and skipped items."},
 			{"kind": "video", "src": %q, "poster": %q},
 			{"kind": "image", "src": %q, "alt": "Dashboard", "caption": "See [metrics](./metrics.md)."},
 			{"kind": "before_after", "before": {"src": %q, "alt": "Before"}, "after": {"src": %q, "alt": "After"}},
-			{"kind": "path", "title": "Try it", "steps": [{"label": "Run proofs", "state": "done", "text": "Verify core."}, {"label": "Check replay", "state": "working", "image": {"src": %q, "alt": "Replay"}}]},
-			{"kind": "tasks", "title": "Checklist", "tasks": [{"title": "Isolate core", "state": "done", "role": "Builder"}]},
-			{"kind": "progress", "title": "Stages", "steps": [{"label": "Schema", "state": "done", "done": 3, "total": 3}]},
-			{"kind": "timeline", "title": "Log", "events": [{"at": "2026-12-16", "kind": "live", "tone": "good", "text": "Clean replay"}]},
-			{"kind": "status", "title": "Checks", "items": [{"label": "Core", "state": "done", "text": "14 proofs green"}]},
-			{"kind": "table", "title": "Canary", "columns": ["Service", "State"], "rows": [["api", {"text": "Healthy", "tone": "good"}], {"cells": ["search", {"text": "Held", "tone": "bad"}], "tone": "bad"}]}
+			{"kind": "path", "title": "Try it", "steps": [{"label": "Run proofs", "state": "done", "text": "Verify core."}, {"label": "Check replay", "state": "working", "image": {"src": %q, "alt": "Replay"}}, {"label": "Tag release", "state": "todo"}, {"label": "Legacy step", "state": "skipped"}]},
+			{"kind": "tasks", "title": "Checklist", "tasks": [{"title": "Isolate core", "state": "done", "role": "Builder"}, {"title": "Draft notes", "state": "todo"}, {"title": "Await approval", "state": "pending"}, {"title": "Old backfill", "state": "skipped"}]},
+			{"kind": "progress", "title": "Stages", "steps": [{"label": "Schema", "state": "done", "done": 3, "total": 3}, {"label": "Canary", "state": "pending", "done": 0, "total": 2}]},
+			{"kind": "timeline", "title": "Log", "events": [{"at": "2026-12-16", "kind": "live", "tone": "info", "text": "Clean replay"}]},
+			{"kind": "status", "title": "Checks", "items": [{"label": "Core", "state": "done", "text": "14 proofs green"}, {"label": "Smoke", "state": "todo", "text": "Queued"}, {"label": "Shadow", "state": "skipped", "text": "Not needed"}]},
+			{"kind": "table", "title": "Canary", "columns": ["Service", "State"], "rows": [["api", {"text": "Queued", "tone": "info"}], {"cells": ["search", {"text": "Held", "tone": "bad"}], "tone": "bad"}]},
+			{"kind": "change", "number": 42, "repo": "acme/app", "tone": "info", "review": "pending"}
 		]
 	}`, mp4Path, posterPath, shotPath, beforePath, afterPath, stepImgPath)
 

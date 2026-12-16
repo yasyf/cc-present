@@ -1,7 +1,7 @@
 {
   "name": "@cc-present/ui-pack",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "scripts": {
     "build": "vite build",
@@ -17,6 +17,6 @@
     "vite": "^7"
   },
   "dependencies": {
-    "cc-ui": "github:yasyf/cc-ui#v0.6.0"
+    "cc-ui": "github:yasyf/cc-ui#v0.6.1"
   }
 }
