@@ -76,6 +76,13 @@ func TestFetchOpenPR(t *testing.T) {
 		pr.Checks.Failed != want.Failed || pr.Checks.Pending != want.Pending || pr.Checks.Skipped != want.Skipped || pr.Checks.State != want.State {
 		t.Fatalf("checks = %+v, want %+v", pr.Checks, want)
 	}
+	if len(pr.Checks.Items) != 4 ||
+		pr.Checks.Items[0] != (prs.CheckItem{Name: "go", State: "pass"}) ||
+		pr.Checks.Items[1] != (prs.CheckItem{Name: "web", State: "fail"}) ||
+		pr.Checks.Items[2] != (prs.CheckItem{Name: "ios", State: "pending"}) ||
+		pr.Checks.Items[3] != (prs.CheckItem{Name: "ci/legacy", State: "fail"}) {
+		t.Fatalf("check items = %+v", pr.Checks.Items)
+	}
 	if pr.ReviewDecision != "changes_requested" {
 		t.Fatalf("reviewDecision = %q", pr.ReviewDecision)
 	}
@@ -219,3 +226,118 @@ func TestSelected(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBodySectionsMediaAndDiagrams(t *testing.T) {
+	body := `<!-- hidden template comment -->
+## Summary
+Renders cc-ui PR cards with video and diagrams (cc-notes-deadbeef).
+
+## Refresher
+PR rows used to print five hand-typed lines.
+
+## Data migration
+None.
+
+## Biggest surprise
+Mermaid needs a host visualRenderer.
+
+## What you'll hate most
+One shadow style override for dark surfaces.
+
+## Show me
+https://d123.cloudfront.net/demos/pr-card.webm?Expires=1700000000&Signature=abc123
+Opening a PR row plays the video and draws both diagrams.
+
+![Demo poster](https://d123.cloudfront.net/demos/pr-card-poster.png)
+
+![Phone layout](https://d123.cloudfront.net/demos/phone.png)
+
+### Architecture
+
+` + "```arch\n" + `{"arch":1,"title":"Card flow","nodes":[{"id":"pr","label":"PR API"},{"id":"ui","label":"cc-ui"}],"edges":[{"from":"pr","to":"ui"}]}` + "\n```\n\n" + `### Diagram pipeline
+` + "```mermaid\n" + `graph LR
+  A[GitHub] --> B[cc-present]
+  B --> C[cc-ui]
+` + "```\n" + `
+## Against the plan
+Nothing differs.
+
+## Staging
+Verified locally on desktop and phone viewports.
+
+Co-authored-by: Bot <bot@example.com>
+Signed-off-by: Dev <dev@example.com>
+`
+	parsed := prs.ParseBody(body)
+	if parsed.Sections == nil {
+		t.Fatal("sections = nil, want parsed sections")
+	}
+	if parsed.Sections.Summary != "Renders cc-ui PR cards with video and diagrams." {
+		t.Fatalf("summary = %q", parsed.Sections.Summary)
+	}
+	if parsed.Sections.Refresher != "PR rows used to print five hand-typed lines." {
+		t.Fatalf("refresher = %q", parsed.Sections.Refresher)
+	}
+	if parsed.Sections.StoredData != "" || parsed.Sections.Plan != "" {
+		t.Fatalf("none sections not collapsed: stored=%q plan=%q", parsed.Sections.StoredData, parsed.Sections.Plan)
+	}
+	if parsed.Sections.Surprise != "Mermaid needs a host visualRenderer." {
+		t.Fatalf("surprise = %q", parsed.Sections.Surprise)
+	}
+	if parsed.Sections.HateMost != "One shadow style override for dark surfaces." {
+		t.Fatalf("hate_most = %q", parsed.Sections.HateMost)
+	}
+	if parsed.Sections.ShowMe != "" {
+		t.Fatalf("show_me = %q, want empty once video, caption, images, and diagrams are extracted", parsed.Sections.ShowMe)
+	}
+	if parsed.Sections.Staging != "Verified locally on desktop and phone viewports." {
+		t.Fatalf("staging = %q", parsed.Sections.Staging)
+	}
+	if parsed.Sections.Body != "" {
+		t.Fatalf("body = %q, want empty when all headings map to named sections", parsed.Sections.Body)
+	}
+	if len(parsed.Media) != 2 {
+		t.Fatalf("media = %+v, want 1 video + 1 non-poster image", parsed.Media)
+	}
+	vid := parsed.Media[0]
+	if vid.Kind != "video" ||
+		vid.Src != "https://d123.cloudfront.net/demos/pr-card.webm?Expires=1700000000&Signature=abc123" ||
+		vid.Caption != "Opening a PR row plays the video and draws both diagrams." ||
+		vid.Poster != "https://d123.cloudfront.net/demos/pr-card-poster.png" {
+		t.Fatalf("video = %+v", vid)
+	}
+	img := parsed.Media[1]
+	if img.Kind != "image" || img.Src != "https://d123.cloudfront.net/demos/phone.png" || img.Alt != "Phone layout" {
+		t.Fatalf("image = %+v", img)
+	}
+	if len(parsed.Diagrams) != 2 {
+		t.Fatalf("diagrams = %+v, want 2", parsed.Diagrams)
+	}
+	if parsed.Diagrams[0].Title != "Architecture" || len(parsed.Diagrams[0].Arch) == 0 {
+		t.Fatalf("diagram[0] = %+v", parsed.Diagrams[0])
+	}
+	if parsed.Diagrams[1].Title != "Diagram pipeline" || parsed.Diagrams[1].Format != "mermaid" || !strings.Contains(parsed.Diagrams[1].Source, "A[GitHub]") {
+		t.Fatalf("diagram[1] = %+v", parsed.Diagrams[1])
+	}
+}
+
+func TestParseBodyPlainAndShowMePriority(t *testing.T) {
+	body := `Intro video first in body:
+https://example.com/other.mp4
+
+## Show me
+https://example.com/demo.mov
+Primary demo clip.
+
+## Extra notes
+Keep this reachable in full description.
+`
+	parsed := prs.ParseBody(body)
+	if len(parsed.Media) != 2 || parsed.Media[0].Src != "https://example.com/demo.mov" || parsed.Media[1].Src != "https://example.com/other.mp4" {
+		t.Fatalf("media = %+v, want show_me video first", parsed.Media)
+	}
+	if parsed.Sections == nil || !strings.Contains(parsed.Sections.Body, "Keep this reachable in full description.") {
+		t.Fatalf("sections = %+v, want unrecognized section retained in Body", parsed.Sections)
+	}
+}
+

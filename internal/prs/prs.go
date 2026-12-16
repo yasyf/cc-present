@@ -25,7 +25,7 @@ const maxFailing = 10
 const prQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      title url state isDraft mergedAt headRefOid
+      title body url state isDraft mergedAt headRefOid
       author { login }
       baseRefName headRefName
       mergeCommit { oid }
@@ -39,8 +39,8 @@ const prQuery = `query($owner: String!, $name: String!, $number: Int!) {
           statusContextCountsByState { state count }
           nodes {
             __typename
-            ... on CheckRun { name conclusion }
-            ... on StatusContext { context state }
+            ... on CheckRun { name status conclusion detailsUrl }
+            ... on StatusContext { context state targetUrl }
           }
         } } } }
       }
@@ -69,15 +69,23 @@ func CCX(bin, repo string) Runner {
 	}
 }
 
+// CheckItem is one check run or commit status on the head commit.
+type CheckItem struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	URL   string `json:"url,omitempty"`
+}
+
 // Checks is the head commit's check rollup.
 type Checks struct {
-	State   string   `json:"state"`
-	Total   int      `json:"total"`
-	Passed  int      `json:"passed"`
-	Failed  int      `json:"failed"`
-	Pending int      `json:"pending"`
-	Skipped int      `json:"skipped"`
-	Failing []string `json:"failing,omitempty"`
+	State   string      `json:"state"`
+	Total   int         `json:"total"`
+	Passed  int         `json:"passed"`
+	Failed  int         `json:"failed"`
+	Pending int         `json:"pending"`
+	Skipped int         `json:"skipped"`
+	Failing []string    `json:"failing,omitempty"`
+	Items   []CheckItem `json:"items,omitempty"`
 }
 
 // Review is one reviewer's latest approving or blocking review.
@@ -100,25 +108,29 @@ type File struct {
 // PR is the live state the pr block renders. State is open, draft, merged,
 // landed (closed with a "(#N)" squash on the default branch), or closed.
 type PR struct {
-	Repo           string    `json:"repo"`
-	Number         int       `json:"number"`
-	Title          string    `json:"title"`
-	URL            string    `json:"url"`
-	Author         string    `json:"author"`
-	State          string    `json:"state"`
-	Base           string    `json:"base"`
-	Head           string    `json:"head"`
-	HeadSHA        string    `json:"headSha"`
-	MergedSHA      string    `json:"mergedSha,omitempty"`
-	Additions      int       `json:"additions"`
-	Deletions      int       `json:"deletions"`
-	ChangedFiles   int       `json:"changedFiles"`
-	Checks         Checks    `json:"checks"`
-	ReviewDecision string    `json:"reviewDecision"`
-	Reviews        []Review  `json:"reviews"`
-	Labels         []string  `json:"labels"`
-	Files          []File    `json:"files"`
-	FetchedAt      time.Time `json:"fetchedAt"`
+	Repo           string        `json:"repo"`
+	Number         int           `json:"number"`
+	Title          string        `json:"title"`
+	Body           string        `json:"body,omitempty"`
+	Sections       *Sections     `json:"sections,omitempty"`
+	Media          []MediaItem   `json:"media,omitempty"`
+	Diagrams       []DiagramItem `json:"diagrams,omitempty"`
+	URL            string        `json:"url"`
+	Author         string        `json:"author"`
+	State          string        `json:"state"`
+	Base           string        `json:"base"`
+	Head           string        `json:"head"`
+	HeadSHA        string        `json:"headSha"`
+	MergedSHA      string        `json:"mergedSha,omitempty"`
+	Additions      int           `json:"additions"`
+	Deletions      int           `json:"deletions"`
+	ChangedFiles   int           `json:"changedFiles"`
+	Checks         Checks        `json:"checks"`
+	ReviewDecision string        `json:"reviewDecision"`
+	Reviews        []Review      `json:"reviews"`
+	Labels         []string      `json:"labels"`
+	Files          []File        `json:"files"`
+	FetchedAt      time.Time     `json:"fetchedAt"`
 }
 
 type stateCount struct {
@@ -129,9 +141,12 @@ type stateCount struct {
 type checkContext struct {
 	Typename   string  `json:"__typename"`
 	Name       string  `json:"name"`
+	Status     string  `json:"status"`
 	Conclusion *string `json:"conclusion"`
+	DetailsURL string  `json:"detailsUrl"`
 	Context    string  `json:"context"`
 	State      string  `json:"state"`
+	TargetURL  string  `json:"targetUrl"`
 }
 
 type login struct {
@@ -140,6 +155,7 @@ type login struct {
 
 type ghPR struct {
 	Title       string  `json:"title"`
+	Body        string  `json:"body"`
 	URL         string  `json:"url"`
 	State       string  `json:"state"`
 	IsDraft     bool    `json:"isDraft"`
@@ -293,10 +309,15 @@ func fetch(ctx context.Context, run Runner, repo string, number int, patterns []
 			return nil, err
 		}
 	}
+	parsed := ParseBody(gp.Body)
 	pr := &PR{
 		Repo:           repo,
 		Number:         number,
 		Title:          gp.Title,
+		Body:           gp.Body,
+		Sections:       parsed.Sections,
+		Media:          parsed.Media,
+		Diagrams:       parsed.Diagrams,
 		URL:            gp.URL,
 		Author:         loginOf(gp.Author),
 		State:          prState(&gp, landed),
@@ -387,18 +408,45 @@ func summarizeChecks(gp *ghPR) (Checks, error) {
 	if err := tally(&c, rollup.Contexts.StatusContextCountsByState, statusOutcomes); err != nil {
 		return c, err
 	}
+	c.Items = make([]CheckItem, 0, len(rollup.Contexts.Nodes))
 	for _, ctx := range rollup.Contexts.Nodes {
-		if len(c.Failing) == maxFailing {
-			break
-		}
-		switch {
-		case ctx.Typename == "StatusContext" && statusOutcomes[ctx.State] == "failed":
-			c.Failing = append(c.Failing, ctx.Context)
-		case ctx.Typename == "CheckRun" && ctx.Conclusion != nil && checkRunOutcomes[*ctx.Conclusion] == "failed":
-			c.Failing = append(c.Failing, ctx.Name)
+		switch ctx.Typename {
+		case "StatusContext":
+			state := itemState(statusOutcomes[ctx.State], ctx.State)
+			c.Items = append(c.Items, CheckItem{Name: ctx.Context, State: state, URL: ctx.TargetURL})
+			if statusOutcomes[ctx.State] == "failed" && len(c.Failing) < maxFailing {
+				c.Failing = append(c.Failing, ctx.Context)
+			}
+		case "CheckRun":
+			raw := ctx.Status
+			if ctx.Conclusion != nil {
+				raw = *ctx.Conclusion
+			}
+			state := itemState(checkRunOutcomes[raw], raw)
+			c.Items = append(c.Items, CheckItem{Name: ctx.Name, State: state, URL: ctx.DetailsURL})
+			if ctx.Conclusion != nil && checkRunOutcomes[*ctx.Conclusion] == "failed" && len(c.Failing) < maxFailing {
+				c.Failing = append(c.Failing, ctx.Name)
+			}
 		}
 	}
 	return c, nil
+}
+
+func itemState(outcome, raw string) string {
+	switch outcome {
+	case "passed":
+		return "pass"
+	case "failed":
+		return "fail"
+	case "pending":
+		return "pending"
+	case "skipped":
+		return "skipped"
+	}
+	if raw == "" {
+		return "pending"
+	}
+	return strings.ToLower(raw)
 }
 
 func tally(c *Checks, counts []stateCount, outcomes map[string]string) error {
