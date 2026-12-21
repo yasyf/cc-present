@@ -22,6 +22,7 @@
   --cc-muted: var(--dim);
   --cc-line: var(--border);
   --cc-accent: var(--accent);
+  --cc-accent-fg: var(--accent-fg);
   --cc-accent-soft: color-mix(in srgb, var(--accent) 12%, var(--surface));
   --cc-good: var(--ok);
   --cc-good-soft: color-mix(in srgb, var(--ok) 12%, var(--surface));
@@ -29,6 +30,10 @@
   --cc-warn-soft: color-mix(in srgb, var(--warn) 14%, var(--surface));
   --cc-bad: var(--danger);
   --cc-bad-soft: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  --cc-info: var(--accent);
+  --cc-info-soft: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  --cc-working: var(--accent);
+  --cc-working-soft: color-mix(in srgb, var(--accent) 12%, var(--surface));
   --cc-font: var(--font-prose);
   --cc-mono: var(--font-mono);
   --smap-paper: var(--surface);

@@ -10,12 +10,8 @@ interface VisualSlot {
   host: HTMLElement;
 }
 
-const SHADOW_THEME_PATCH = `
-.cc-focus-card { background: var(--cc-paper); }
-.cc-quote, .cc-code-wrap, .cc-pre { background: var(--cc-panel); }
+const SHADOW_CARD_STYLE = `
 .cc-pr-alert.tone-bad { border-color: var(--cc-line); border-left-color: var(--cc-line); background: var(--cc-panel); }
-.cc-pr-section.highlight-warn { border-color: color-mix(in srgb, var(--cc-warn) 45%, var(--cc-line)); }
-.cc-pr-section.highlight-good { border-color: color-mix(in srgb, var(--cc-good) 45%, var(--cc-line)); }
 :host([data-no-ask]) [data-key^="ask-"] { display: none; }
 `;
 
@@ -73,7 +69,7 @@ export function CCPRCard({ block, onAnswer, onAsk }: CCPRCardProps) {
     if (!onAskRef.current) el.setAttribute('data-no-ask', '');
     if (el.shadowRoot) {
       const patchStyle = document.createElement('style');
-      patchStyle.textContent = SHADOW_THEME_PATCH;
+      patchStyle.textContent = SHADOW_CARD_STYLE;
       el.shadowRoot.appendChild(patchStyle);
     }
 
