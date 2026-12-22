@@ -1,4 +1,4 @@
-package cli
+package docprep
 
 import (
 	"bytes"
@@ -10,13 +10,27 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/yasyf/cc-present/internal/assets"
 	"github.com/yasyf/cc-present/internal/doc"
 )
 
-type uploader func(path string, kind doc.AssetKind) (string, error)
+type Uploader func(path string, kind doc.AssetKind) (string, error)
+
+func ResolvePath(cwd, path string) string {
+	if path == "" {
+		return filepath.Clean(cwd)
+	}
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	if cwd == "" {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(cwd, path)
+}
 
 func isLocalSrc(src string) bool {
 	return !strings.HasPrefix(src, "https://") &&
@@ -72,9 +86,13 @@ func openMediaFile(path string, kind doc.AssetKind) (*os.File, int64, error) {
 	return f, limit, nil
 }
 
-func httpUploader(port int) uploader {
+func HTTPUploader(port int) Uploader {
+	return HTTPUploaderIn(port, "")
+}
+
+func HTTPUploaderIn(port int, cwd string) Uploader {
 	return func(path string, kind doc.AssetKind) (string, error) {
-		f, _, err := openMediaFile(path, kind)
+		f, _, err := openMediaFile(ResolvePath(cwd, path), kind)
 		if err != nil {
 			return "", err
 		}
@@ -82,6 +100,21 @@ func httpUploader(port int) uploader {
 		sha, err := postAssetReader(port, f, "application/octet-stream")
 		if err != nil {
 			return "", fmt.Errorf("upload %q: %w", path, err)
+		}
+		return "asset:" + sha, nil
+	}
+}
+
+func StoreUploaderIn(ast *assets.Store, cwd string) Uploader {
+	return func(path string, kind doc.AssetKind) (string, error) {
+		f, _, err := openMediaFile(ResolvePath(cwd, path), kind)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = f.Close() }()
+		sha, err := ast.PutReader(f)
+		if err != nil {
+			return "", fmt.Errorf("store %q: %w", path, err)
 		}
 		return "asset:" + sha, nil
 	}
@@ -110,7 +143,7 @@ func postAssetReader(port int, body io.Reader, contentType string) (string, erro
 	return out.Sha, nil
 }
 
-func localUploader(path string, kind doc.AssetKind) (string, error) {
+func LocalUploader(path string, kind doc.AssetKind) (string, error) {
 	f, limit, err := openMediaFile(path, kind)
 	if err != nil {
 		return "", err
@@ -128,7 +161,7 @@ func localUploader(path string, kind doc.AssetKind) (string, error) {
 	return "asset:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func inlineImages(blocks []doc.Block, up uploader) error {
+func InlineImages(blocks []doc.Block, up Uploader) error {
 	for _, b := range blocks {
 		if err := doc.RewriteAssetSrcs(b, func(src string, kind doc.AssetKind) (string, error) {
 			if !isLocalSrc(src) {
@@ -142,14 +175,14 @@ func inlineImages(blocks []doc.Block, up uploader) error {
 	return nil
 }
 
-func validateLocalMedia(blocks []doc.Block) error {
+func ValidateLocalMedia(blocks []doc.Block) error {
 	var errs []error
 	for _, b := range blocks {
 		_ = doc.RewriteAssetSrcs(b, func(src string, kind doc.AssetKind) (string, error) {
 			if !isLocalSrc(src) {
 				return src, nil
 			}
-			if _, err := localUploader(src, kind); err != nil {
+			if _, err := LocalUploader(src, kind); err != nil {
 				errs = append(errs, err)
 			}
 			return src, nil

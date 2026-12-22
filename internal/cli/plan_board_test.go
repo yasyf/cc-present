@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/docprep"
 	"github.com/yasyf/cc-present/internal/packs"
 )
 
@@ -46,7 +47,7 @@ func TestPlanBoardExample(t *testing.T) {
 	}
 	dd := &doc.Doc{}
 	if err := json.Unmarshal(raw, dd); err != nil {
-		t.Fatalf("decode plan-board.json: %v", jsonErrorAt(raw, err))
+		t.Fatalf("decode plan-board.json: %v", docprep.JSONErrorAt(raw, err))
 	}
 	if msg, ok := dryRunReport(t.Context(), dd, reg, repo); !ok {
 		t.Fatalf("dry-run plan-board.json = %q, want ok", msg)

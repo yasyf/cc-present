@@ -18,6 +18,7 @@ import (
 	"github.com/yasyf/cc-present/internal/app"
 	ccdaemon "github.com/yasyf/cc-present/internal/daemon"
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/docprep"
 	"github.com/yasyf/cc-present/internal/packs"
 )
 
@@ -111,7 +112,7 @@ func runShowPage(c *cobra.Command, d cmd.Deps, path string, raw []byte, session,
 	if err != nil {
 		return err
 	}
-	if err := inlineImages([]doc.Block{page.block}, httpUploader(port)); err != nil {
+	if err := docprep.InlineImages([]doc.Block{page.block}, docprep.HTTPUploader(port)); err != nil {
 		return err
 	}
 	blockJSON, err := json.Marshal(page.block)
@@ -129,7 +130,7 @@ func runShowPage(c *cobra.Command, d cmd.Deps, path string, raw []byte, session,
 func prepareShowPage(path string, raw []byte, title string) (showPage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return showPage{}, fmt.Errorf("decode page: %w", jsonErrorAt(raw, err))
+		return showPage{}, fmt.Errorf("decode page: %w", docprep.JSONErrorAt(raw, err))
 	}
 	if fields == nil {
 		return showPage{}, errors.New("decode page: expected a JSON object")
@@ -192,7 +193,7 @@ func validateShowPage(page showPage, pt doc.PackTypes) error {
 	if err := pt.ValidateBlock(showPageType, page.payload); err != nil {
 		errs = append(errs, err)
 	}
-	if err := validateLocalMedia([]doc.Block{page.block}); err != nil {
+	if err := docprep.ValidateLocalMedia([]doc.Block{page.block}); err != nil {
 		errs = append(errs, err)
 	}
 	env, err := json.Marshal(map[string]any{

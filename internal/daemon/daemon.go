@@ -20,6 +20,7 @@ import (
 	ccevent "github.com/yasyf/cc-interact/event"
 	"github.com/yasyf/cc-interact/subject"
 	"github.com/yasyf/cc-interact/tailnet"
+	"github.com/yasyf/cc-interact/toolserver"
 	"github.com/yasyf/daemonkit"
 	"github.com/yasyf/daemonkit/paths"
 	"github.com/yasyf/synckit/meshtrust"
@@ -70,6 +71,7 @@ var writeMu sync.Mutex
 func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runtimeBuild, bind string, port int, token string, loader *packs.Loader, tp *meshtrust.Provider) (*ccd.Server, error) {
 	c := channel.Connectivity{}
 	ast := assets.New(filepath.Join(p.StateDir(), "assets"))
+	v1 := newV1Relay(p, c.Type())
 	cfg := ccd.Config{
 		AppName:        appName,
 		Paths:          p,
@@ -81,6 +83,19 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 		PresenceEventType: c.Type(),
 		OnPresenceChange:  c.OnPresenceChange,
 		WithholdFrame:     isSlackMirrorFrame,
+		ToolServer: &ccd.ToolServerConfig{
+			Name:         appName,
+			Description:  "Interactive multi-round approval boards where every human click streams back to the agent.",
+			Instructions: MCPServerNotesText,
+			Tools: func(s *ccd.Server) []toolserver.Tool {
+				return NewToolRuntime(ToolRuntimeConfig{
+					OpenClient: func(_ context.Context) (*Client, error) {
+						return NewServerClient(s), nil
+					},
+					Assets: ast,
+				}).Tools()
+			},
+		},
 		BootReconcile: func(ctx context.Context, s *ccd.Server) error {
 			if err := ast.Prepare(); err != nil {
 				return err
@@ -91,6 +106,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 					slog.Warn("warm board cache", "err", err)
 				}
 			})
+			v1.boot(ctx)
 			return c.BootReconcile(ctx, s)
 		},
 		// bind/token expose the plane to the LAN; bonjourHook advertises it over
@@ -108,14 +124,23 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 	if err != nil {
 		return nil, err
 	}
+	v1.bind(s)
 	display := displayFunc(func(ctx context.Context, slug string, port int) []string {
 		return tn.URLs(ctx, port, "/p/"+slug)
 	})
 	s.Register(OpStart, func(hc ccd.HandlerCtx) ccd.Reply {
-		return handleStart(hc, loader.Settled(hc.Ctx), display, s.ChannelState)
+		r := handleStart(hc, loader.Settled(hc.Ctx), display, s.ChannelState)
+		if r.OK {
+			v1.ensure(hc.Ctx, r.SubjectID, hc.Window.Session)
+		}
+		return r
 	})
 	s.Register(OpShow, func(hc ccd.HandlerCtx) ccd.Reply {
-		return handleShow(hc, loader.Settled(hc.Ctx), display, s.ChannelState)
+		r := handleShow(hc, loader.Settled(hc.Ctx), display, s.ChannelState)
+		if r.OK {
+			v1.ensure(hc.Ctx, r.SubjectID, hc.Window.Session)
+		}
+		return r
 	})
 	s.Register(OpPush, func(hc ccd.HandlerCtx) ccd.Reply { return handlePush(hc, loader.Settled(hc.Ctx), display) })
 	s.Register(OpUpsertBlock, func(hc ccd.HandlerCtx) ccd.Reply { return handleUpsertBlock(hc, loader.Settled(hc.Ctx)) })
@@ -124,18 +149,31 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 	s.Register(OpReply, handleReply)
 	s.Register(OpRound, handleRound)
 	s.Register(OpRevising, handleRevising)
-	s.Register(OpClose, func(hc ccd.HandlerCtx) ccd.Reply { return handleClose(hc, ast) })
+	s.Register(OpClose, func(hc ccd.HandlerCtx) ccd.Reply {
+		r := handleClose(hc, ast)
+		if r.OK {
+			v1.ensure(hc.Ctx, r.SubjectID, "")
+		}
+		return r
+	})
 	s.Register(OpOutcomes, func(hc ccd.HandlerCtx) ccd.Reply { return handleOutcomes(hc, filepath.Join(p.StateDir(), "outcomes")) })
 	s.Register(OpSlackCard, func(hc ccd.HandlerCtx) ccd.Reply { return handleSlackCard(hc, loader.Settled(hc.Ctx), display) })
 	s.Register(OpSlackCardCheck, func(hc ccd.HandlerCtx) ccd.Reply { return handleSlackCardCheck(hc, loader.Settled(hc.Ctx)) })
 	s.Register(OpSlackAnswer, handleSlackAnswer)
-	s.Register(OpSlackDecided, handleSlackDecided)
+	s.Register(OpSlackDecided, func(hc ccd.HandlerCtx) ccd.Reply {
+		r := handleSlackDecided(hc)
+		if r.OK {
+			v1.ensureWindow(hc)
+		}
+		return r
+	})
 	s.Register(OpSlackUndone, handleSlackUndone)
 	s.Register(OpImportVerdicts, handleImportVerdicts)
 	s.Register(OpMoveVerdicts, handleMoveVerdicts)
 	s.Register(OpCarryVerdict, handleCarryVerdict)
 	s.Register(OpBlockShow, handleBlockShow)
 	rs := mountREST(s, ast, loader, runtimeBuild, tp)
+	rs.onEvent = func(ctx context.Context, subID string) { v1.ensure(ctx, subID, "") }
 	s.Register(OpSnapshot, func(hc ccd.HandlerCtx) ccd.Reply { return rs.handleControlSnapshot(hc.Ctx, hc) })
 	s.Register(OpInteract, func(hc ccd.HandlerCtx) ccd.Reply { return rs.handleControlInteract(hc.Ctx, hc) })
 	return s, nil
@@ -1023,7 +1061,9 @@ func handleClose(hc ccd.HandlerCtx, ast *assets.Store) ccd.Reply {
 	if err := gcAssets(hc.Ctx, hc.DB, ast); err != nil {
 		return errReply(fmt.Sprintf("artifact %s closed, but asset GC failed: %v", sub.Slug, err))
 	}
-	return okReply(result{Slug: sub.Slug})
+	r := okReply(result{Slug: sub.Slug})
+	r.SubjectID = sub.ID
+	return r
 }
 
 func outcomeState(st *state.State, view OutcomeView) (json.RawMessage, error) {

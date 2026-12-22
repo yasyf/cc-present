@@ -19,6 +19,7 @@ import (
 	"github.com/yasyf/cc-interact/cmd"
 	ccd "github.com/yasyf/cc-interact/daemon"
 	"github.com/yasyf/cc-interact/delivery"
+	"github.com/yasyf/cc-interact/toolserver"
 	"github.com/yasyf/daemonkit"
 	"github.com/yasyf/daemonkit/paths"
 
@@ -81,6 +82,8 @@ func startMCPTestDaemon(ctx context.Context, t *testing.T, packDirs []string) (p
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	t.Setenv("HOME", home)
 	t.Setenv("DAEMONKIT_HOME", home)
+	t.Setenv(toolserver.ToolsDirEnv, filepath.Join(home, "tools"))
+	t.Setenv(delivery.AgentCoreSessionsDirEnv, filepath.Join(home, "sessions"))
 
 	p := paths.Paths{App: "d"}
 	spec := ccd.Spec(daemonkit.Daemon{Label: "ccp-mcp-test"})
