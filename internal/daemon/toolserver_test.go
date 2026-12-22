@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+	"github.com/yasyf/cc-interact/channel"
+	"github.com/yasyf/cc-interact/cmd"
 	ccd "github.com/yasyf/cc-interact/daemon"
 	"github.com/yasyf/cc-interact/delivery"
 	"github.com/yasyf/cc-interact/toolserver"
@@ -27,7 +31,7 @@ import (
 	"github.com/yasyf/cc-present/internal/packs"
 )
 
-func startToolServerTestDaemon(ctx context.Context, t *testing.T) (toolsDir, sessionsDir string) {
+func startToolServerTestDaemon(ctx context.Context, t *testing.T) (toolsDir, sessionsDir string, p paths.Paths, spec daemonkit.Daemon) {
 	t.Helper()
 	home, err := os.MkdirTemp("/tmp", "ccpts")
 	if err != nil {
@@ -43,8 +47,8 @@ func startToolServerTestDaemon(ctx context.Context, t *testing.T) (toolsDir, ses
 	t.Setenv(toolserver.ToolsDirEnv, toolsDir)
 	t.Setenv(delivery.AgentCoreSessionsDirEnv, sessionsDir)
 
-	p := paths.Paths{App: "d"}
-	spec := ccd.Spec(daemonkit.Daemon{Label: "ccp-ts-test"})
+	p = paths.Paths{App: "d"}
+	spec = ccd.Spec(daemonkit.Daemon{Label: "ccp-ts-test"})
 	dCtx, cancel := context.WithCancel(ctx)
 	errCh := make(chan error, 1)
 	go func() {
@@ -68,7 +72,7 @@ func startToolServerTestDaemon(ctx context.Context, t *testing.T) (toolsDir, ses
 		conn, err := net.DialTimeout("unix", sockPath, 200*time.Millisecond)
 		if err == nil {
 			_ = conn.Close()
-			return toolsDir, sessionsDir
+			return toolsDir, sessionsDir, p, spec
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("tool server socket %s not ready within 5s: %v", sockPath, err)
@@ -129,7 +133,7 @@ func callToolOverSocket(t *testing.T, conn net.Conn, r *bufio.Reader, id, name s
 
 func TestToolServerStartTwoCWDs(t *testing.T) {
 	ctx := t.Context()
-	toolsDir, _ := startToolServerTestDaemon(ctx, t)
+	toolsDir, _, _, _ := startToolServerTestDaemon(ctx, t)
 
 	sockPath := filepath.Join(toolsDir, "cc-present.sock")
 	conn, err := net.DialTimeout("unix", sockPath, 2*time.Second)
@@ -267,9 +271,9 @@ func TestToolServerStartTwoCWDs(t *testing.T) {
 	assertBoard("o2", "B", pngB, ctxB)
 }
 
-func TestToolServerV1DeliveryToPiSession(t *testing.T) {
+func TestChannelV1DeliveryToPiSession(t *testing.T) {
 	ctx := t.Context()
-	toolsDir, sessionsDir := startToolServerTestDaemon(ctx, t)
+	toolsDir, sessionsDir, p, spec := startToolServerTestDaemon(ctx, t)
 
 	deliverDir, err := os.MkdirTemp("/tmp", "ccppi")
 	if err != nil {
@@ -304,13 +308,6 @@ func TestToolServerV1DeliveryToPiSession(t *testing.T) {
 				if err := json.Unmarshal(line, &req); err != nil {
 					return
 				}
-				mu.Lock()
-				received = append(received, req)
-				mu.Unlock()
-				select {
-				case gotEvent <- struct{}{}:
-				default:
-				}
 				ack := delivery.MessageAck{
 					V:            delivery.ProtocolVersion,
 					Type:         "message.ack",
@@ -325,13 +322,24 @@ func TestToolServerV1DeliveryToPiSession(t *testing.T) {
 				if err != nil {
 					return
 				}
-				_, _ = conn.Write(append(raw, '\n'))
+				if _, err := conn.Write(append(raw, '\n')); err != nil {
+					return
+				}
+				mu.Lock()
+				received = append(received, req)
+				mu.Unlock()
+				select {
+				case gotEvent <- struct{}{}:
+				default:
+				}
 			}(c)
 		}
 	}()
 
 	sessionID := "pi-deliver-1"
 	cwd := t.TempDir()
+	t.Setenv(delivery.PiSessionEnv, sessionID)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
 		t.Fatalf("mkdir sessionsDir: %v", err)
 	}
@@ -395,6 +403,45 @@ func TestToolServerV1DeliveryToPiSession(t *testing.T) {
 	if err := json.Unmarshal([]byte(startRes.Content[0].Text), &started); err != nil {
 		t.Fatalf("decode start response: %v", err)
 	}
+
+	root := &cobra.Command{Use: appName}
+	root.AddCommand(cmd.ChannelCmd(cmd.Deps{
+		Paths:   p,
+		Version: "v1.0.0",
+		NewClient: func(context.Context) (*ccd.Client, error) {
+			return ccd.NewClient(spec)
+		},
+		ClaudePID:   os.Getpid,
+		WindowAlive: nil,
+		ChannelTools: func(context.Context, string, string) ([]channel.Tool, string, string, error) {
+			return nil, "notifications/claude/channel", "", nil
+		},
+	}))
+	root.SetArgs([]string{"channel", "--cwd", cwd})
+	inR, inW := io.Pipe()
+	root.SetIn(inR)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+
+	chCtx, cancelChannel := context.WithCancel(ctx)
+	t.Cleanup(cancelChannel)
+	chDone := make(chan error, 1)
+	go func() {
+		chDone <- root.ExecuteContext(chCtx)
+	}()
+	var chErr error
+	var chTimedOut bool
+	waitChannel := sync.OnceFunc(func() {
+		_ = inW.Close()
+		cancelChannel()
+		select {
+		case chErr = <-chDone:
+		case <-time.After(5 * time.Second):
+			chTimedOut = true
+		}
+	})
+	t.Cleanup(waitChannel)
+
 	parsedURL, err := url.Parse(started.URL)
 	if err != nil {
 		t.Fatalf("parse board url %q: %v", started.URL, err)
@@ -482,5 +529,13 @@ func TestToolServerV1DeliveryToPiSession(t *testing.T) {
 	}
 	if !strings.Contains(got[2].Content, `"ship it"`) {
 		t.Fatalf("feedback content missing ship it: %s", got[2].Content)
+	}
+
+	waitChannel()
+	if chTimedOut {
+		t.Fatal("cc-present channel did not exit after stdin EOF")
+	}
+	if chErr != nil {
+		t.Fatalf("cc-present channel returned %v", chErr)
 	}
 }

@@ -61,7 +61,6 @@ type restServer struct {
 	static      http.Handler
 	version     string
 	peerName    func(ctx context.Context, ip netip.Addr) string
-	onEvent     func(ctx context.Context, subjectID string)
 
 	designDocsRoot string
 }
@@ -299,9 +298,6 @@ func (rs *restServer) recordInteraction(ctx context.Context, board *reducedBoard
 		if err != nil {
 			return 0, 0, http.StatusInternalServerError, err
 		}
-		if rs.onEvent != nil {
-			rs.onEvent(ctx, id)
-		}
 		return seq, rev, http.StatusOK, nil
 	}
 	if seq, ok, err := existingDedupSeq(ctx, rs.db(), id, dedupKey); err != nil {
@@ -323,9 +319,6 @@ func (rs *restServer) recordInteraction(ctx context.Context, board *reducedBoard
 	seq, rev, err := rs.answerOnSlack(context.WithoutCancel(ctx), board, id, cardID, slackURL, label, other, via(slug), session, req.Interaction.Type, payload, dedupKey)
 	if err != nil {
 		return 0, 0, http.StatusInternalServerError, err
-	}
-	if rs.onEvent != nil {
-		rs.onEvent(ctx, id)
 	}
 	return seq, rev, http.StatusOK, nil
 }
