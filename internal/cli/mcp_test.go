@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -279,6 +281,38 @@ examples = ["examples/badge.json"]
 	interactMeta, _ := byName["present_interact"].Meta["ui"].(map[string]any)
 	if vis, _ := interactMeta["visibility"].([]any); len(vis) != 1 || vis[0] != "app" {
 		t.Fatalf("present_interact _meta.ui.visibility = %#v, want [app]", interactMeta)
+	}
+
+	mcpNames := make([]string, 0, len(listResult.Tools))
+	for _, tool := range listResult.Tools {
+		mcpNames = append(mcpNames, tool.Name)
+	}
+	tsConn, err := net.DialTimeout("unix", filepath.Join(os.Getenv(toolserver.ToolsDirEnv), "cc-present.sock"), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial tool server socket: %v", err)
+	}
+	defer func() { _ = tsConn.Close() }()
+	reqRaw, err := json.Marshal(toolserver.ToolsListRequest{V: toolserver.ProtocolVersion, Type: "tools.list", ID: "mcp-cmp"})
+	if err != nil {
+		t.Fatalf("marshal tools.list: %v", err)
+	}
+	if _, err := tsConn.Write(append(reqRaw, '\n')); err != nil {
+		t.Fatalf("write tools.list: %v", err)
+	}
+	tsLine, err := bufio.NewReader(tsConn).ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read tools.list.ok: %v", err)
+	}
+	var tsList toolserver.ToolsListResponse
+	if err := json.Unmarshal(tsLine, &tsList); err != nil {
+		t.Fatalf("decode tools.list.ok: %v", err)
+	}
+	tsNames := make([]string, 0, len(tsList.Tools))
+	for _, td := range tsList.Tools {
+		tsNames = append(tsNames, td.Name)
+	}
+	if !slices.Equal(tsNames, mcpNames) {
+		t.Fatalf("tool server tools.list = %v, want MCP tools/list %v", tsNames, mcpNames)
 	}
 
 	// 3. present_start creates the board and returns ui:// resource URI.
