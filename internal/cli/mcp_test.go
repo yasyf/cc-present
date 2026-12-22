@@ -287,6 +287,7 @@ examples = ["examples/badge.json"]
 	for _, tool := range listResult.Tools {
 		mcpNames = append(mcpNames, tool.Name)
 	}
+	//nolint:gosec // G704: dialing the test daemon's own Unix tool-server socket in a temp dir.
 	tsConn, err := net.DialTimeout("unix", filepath.Join(os.Getenv(toolserver.ToolsDirEnv), "cc-present.sock"), 2*time.Second)
 	if err != nil {
 		t.Fatalf("dial tool server socket: %v", err)

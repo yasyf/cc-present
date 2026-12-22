@@ -89,7 +89,7 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 			Tools: func(s *ccd.Server) []toolserver.Tool {
 				return NewToolRuntime(ToolRuntimeConfig{
 					OpenClient: func(_ context.Context) (*Client, error) {
-						return NewServerClient(s), nil
+						return newServerClient(s), nil
 					},
 					Assets: ast,
 				}).Tools()

@@ -17,8 +17,10 @@ import (
 	"github.com/yasyf/cc-present/internal/doc"
 )
 
+// Uploader stores a local media file of kind and returns its rewritten asset reference.
 type Uploader func(path string, kind doc.AssetKind) (string, error)
 
+// ResolvePath returns path cleaned, joining it onto cwd when path is relative.
 func ResolvePath(cwd, path string) string {
 	if path == "" {
 		return filepath.Clean(cwd)
@@ -86,10 +88,14 @@ func openMediaFile(path string, kind doc.AssetKind) (*os.File, int64, error) {
 	return f, limit, nil
 }
 
+// HTTPUploader returns an Uploader that posts local media files to the daemon's
+// HTTP asset endpoint on port.
 func HTTPUploader(port int) Uploader {
 	return HTTPUploaderIn(port, "")
 }
 
+// HTTPUploaderIn returns an Uploader that resolves relative paths against cwd
+// and posts them to the daemon's HTTP asset endpoint on port.
 func HTTPUploaderIn(port int, cwd string) Uploader {
 	return func(path string, kind doc.AssetKind) (string, error) {
 		f, _, err := openMediaFile(ResolvePath(cwd, path), kind)
@@ -105,6 +111,8 @@ func HTTPUploaderIn(port int, cwd string) Uploader {
 	}
 }
 
+// StoreUploaderIn returns an Uploader that resolves relative paths against cwd
+// and writes them directly into ast.
 func StoreUploaderIn(ast *assets.Store, cwd string) Uploader {
 	return func(path string, kind doc.AssetKind) (string, error) {
 		f, _, err := openMediaFile(ResolvePath(cwd, path), kind)
@@ -143,6 +151,8 @@ func postAssetReader(port int, body io.Reader, contentType string) (string, erro
 	return out.Sha, nil
 }
 
+// LocalUploader validates a local media file and returns its content-addressed
+// asset reference without uploading it.
 func LocalUploader(path string, kind doc.AssetKind) (string, error) {
 	f, limit, err := openMediaFile(path, kind)
 	if err != nil {
@@ -161,6 +171,7 @@ func LocalUploader(path string, kind doc.AssetKind) (string, error) {
 	return "asset:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// InlineImages rewrites every local media src in blocks through up.
 func InlineImages(blocks []doc.Block, up Uploader) error {
 	for _, b := range blocks {
 		if err := doc.RewriteAssetSrcs(b, func(src string, kind doc.AssetKind) (string, error) {
@@ -175,6 +186,8 @@ func InlineImages(blocks []doc.Block, up Uploader) error {
 	return nil
 }
 
+// ValidateLocalMedia checks every local media src in blocks with LocalUploader
+// without modifying the blocks.
 func ValidateLocalMedia(blocks []doc.Block) error {
 	var errs []error
 	for _, b := range blocks {

@@ -44,8 +44,11 @@ var (
 	githubRemote     = regexp.MustCompile(`github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$`)
 )
 
+// SnippetStore persists a resolved code or note snippet and returns its content SHA.
 type SnippetStore func(assets.Snippet) (string, error)
 
+// HTTPSnippetStore returns a SnippetStore that posts snippets to the daemon's
+// HTTP asset endpoint on port.
 func HTTPSnippetStore(port int) SnippetStore {
 	return func(s assets.Snippet) (string, error) {
 		b, err := json.Marshal(s)
@@ -60,6 +63,7 @@ func HTTPSnippetStore(port int) SnippetStore {
 	}
 }
 
+// StoreSnippetStore returns a SnippetStore that writes snippets directly into ast.
 func StoreSnippetStore(ast *assets.Store) SnippetStore {
 	return func(s assets.Snippet) (string, error) {
 		b, err := json.Marshal(s)
@@ -74,6 +78,7 @@ func StoreSnippetStore(ast *assets.Store) SnippetStore {
 	}
 }
 
+// LocalSnippetStore computes a snippet's content SHA without uploading it.
 func LocalSnippetStore(s assets.Snippet) (string, error) {
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -120,6 +125,8 @@ type tokenMatch struct {
 	nums       [][2]int
 }
 
+// LinkRefs rewrites inline file, line-range, commit, and cc-notes references in
+// blocks' markdown into snippet links, returning any unresolved references.
 func LinkRefs(ctx context.Context, rootFlag string, sources map[string]string, blocks []doc.Block, store SnippetStore) ([]string, error) {
 	return linkRefsWith(ctx, rootFlag, sources, blocks, store, ccNotesRecord)
 }
@@ -158,6 +165,8 @@ func linkRefsWith(
 	return dedupe(l.unresolved), nil
 }
 
+// UnresolvedRefsHint formats a hint listing references LinkRefs could not
+// resolve, or "" when refs is empty.
 func UnresolvedRefsHint(refs []string) string {
 	if len(refs) == 0 {
 		return ""

@@ -35,7 +35,7 @@ type Client struct {
 // NewClient wraps a substrate control client.
 func NewClient(c *ccd.Client) *Client { return &Client{c: c, close: c.Close} }
 
-func NewServerClient(s *ccd.Server) *Client { return &Client{c: serverCaller{s: s}} }
+func newServerClient(s *ccd.Server) *Client { return &Client{c: serverCaller{s: s}} }
 
 // CloseSession closes the persistent control session.
 func (cl *Client) CloseSession() error {

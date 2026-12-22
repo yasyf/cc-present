@@ -6,6 +6,8 @@ import (
 	"fmt"
 )
 
+// ValidateRoundFlags checks that round is "", "current", or "new" and that
+// roundTitle is only provided with round "new".
 func ValidateRoundFlags(round, roundTitle string) error {
 	switch round {
 	case "", "current", "new":
@@ -18,6 +20,8 @@ func ValidateRoundFlags(round, roundTitle string) error {
 	return nil
 }
 
+// JSONErrorAt appends the 1-based line and column of a json.SyntaxError in raw,
+// returning other errors unchanged.
 func JSONErrorAt(raw []byte, err error) error {
 	var se *json.SyntaxError
 	if !errors.As(err, &se) {

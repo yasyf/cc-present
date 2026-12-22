@@ -8,6 +8,7 @@ import (
 	"github.com/yasyf/cc-present/internal/state"
 )
 
+// WithRev sets the top-level "rev" field on a JSON object to rev.
 func WithRev(raw json.RawMessage, rev int64) (json.RawMessage, error) {
 	if raw == nil {
 		return nil, nil
@@ -52,6 +53,8 @@ func withRetired(raw json.RawMessage, retired []string) (json.RawMessage, error)
 	return json.Marshal(m)
 }
 
+// ShapeState attaches retired ids, nested replies, and owners to a reduced
+// state read, optionally narrowing to block and stripping document bodies.
 func ShapeState(read OutcomesRead, show *BlockShow, block string, noDoc bool) (json.RawMessage, error) {
 	raw, err := withRetired(read.State, read.Retired)
 	if err != nil {
@@ -77,6 +80,8 @@ type threadedNote struct {
 	Replies []state.Reply `json:"replies,omitempty"`
 }
 
+// NestReplies folds replies referencing a feedback note into that note's
+// replies slice, leaving only unthreaded replies at the block level.
 func NestReplies(raw json.RawMessage) (json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -128,6 +133,8 @@ func NestReplies(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(m)
 }
 
+// StripDocs removes the top-level doc from a reduced state and replaces each
+// closed round's blocks with their blockIds.
 func StripDocs(raw json.RawMessage) (json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -182,6 +189,8 @@ func mapHistory(raw json.RawMessage, fn func(map[string]json.RawMessage) error) 
 	return json.Marshal(rounds)
 }
 
+// FilterBlock narrows a reduced state to block id and its enclosing card from
+// show, attaching onBoard and answers.
 func FilterBlock(raw json.RawMessage, id string, show BlockShow) (json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {

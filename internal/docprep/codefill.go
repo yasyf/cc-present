@@ -1,3 +1,7 @@
+// Package docprep prepares board documents and blocks before the daemon stores
+// them: grounding code blocks against a checkout, resolving inline markdown
+// code and note references into snippet assets, inlining local media, and
+// formatting decode and round-flag errors.
 package docprep
 
 import (
@@ -84,6 +88,8 @@ func runGit(ctx context.Context, dir string, sub gitPlumbing, args ...string) ([
 	return cmd.Output()
 }
 
+// ResolveCodeRoot resolves flag relative to cwd when set, or discovers the git
+// toplevel for cwd, falling back to cleaned cwd.
 func ResolveCodeRoot(ctx context.Context, cwd, flag string) string {
 	if flag != "" {
 		return ResolvePath(cwd, flag)
@@ -237,6 +243,8 @@ func langFromExt(path string) string {
 	return "text"
 }
 
+// FillCode reads each grounded code block's src under rootFlag (or the git
+// toplevel) and populates its code, start line, language, and sha.
 func FillCode(ctx context.Context, blocks []doc.Block, rootFlag string) error {
 	var grounded []*doc.Code
 	for _, b := range blocks {
@@ -262,6 +270,8 @@ func FillCode(ctx context.Context, blocks []doc.Block, rootFlag string) error {
 	return errors.Join(errs...)
 }
 
+// LongCodeNudge returns a hint listing grounded code blocks longer than 40
+// lines, or "" when none exceed the threshold.
 func LongCodeNudge(blocks []doc.Block) string {
 	var long []string
 	for _, b := range blocks {
