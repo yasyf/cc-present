@@ -10,6 +10,8 @@ import (
 	"time"
 
 	ccd "github.com/yasyf/cc-interact/daemon"
+	"github.com/yasyf/cc-interact/delivery"
+	"github.com/yasyf/cc-interact/toolserver"
 	"github.com/yasyf/daemonkit"
 	"github.com/yasyf/daemonkit/paths"
 
@@ -30,6 +32,8 @@ func TestBuildServerDefersGenerationState(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("DAEMONKIT_HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv(toolserver.ToolsDirEnv, filepath.Join(home, "tools"))
+	t.Setenv(delivery.AgentCoreSessionsDirEnv, filepath.Join(home, "sessions"))
 	p := paths.Paths{App: "d"}
 	if _, err := BuildServer(context.Background(), p, testDaemonSpec(), "v1.0.0", "", 0, "", packs.NewLoader(t.Context(), nil, nil), nil); err != nil {
 		t.Fatalf("BuildServer: %v", err)
@@ -58,6 +62,8 @@ func startTestDaemon(ctx context.Context, t *testing.T) *Client {
 	t.Setenv("HOME", home)
 	t.Setenv("DAEMONKIT_HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv(toolserver.ToolsDirEnv, filepath.Join(home, "tools"))
+	t.Setenv(delivery.AgentCoreSessionsDirEnv, filepath.Join(home, "sessions"))
 
 	p := paths.Paths{App: "d"}
 	spec := testDaemonSpec()

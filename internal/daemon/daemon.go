@@ -20,6 +20,7 @@ import (
 	ccevent "github.com/yasyf/cc-interact/event"
 	"github.com/yasyf/cc-interact/subject"
 	"github.com/yasyf/cc-interact/tailnet"
+	"github.com/yasyf/cc-interact/toolserver"
 	"github.com/yasyf/daemonkit"
 	"github.com/yasyf/daemonkit/paths"
 	"github.com/yasyf/synckit/meshtrust"
@@ -81,6 +82,19 @@ func BuildServer(ctx context.Context, p paths.Paths, spec daemonkit.Daemon, runt
 		PresenceEventType: c.Type(),
 		OnPresenceChange:  c.OnPresenceChange,
 		WithholdFrame:     isSlackMirrorFrame,
+		ToolServer: &ccd.ToolServerConfig{
+			Name:         appName,
+			Description:  "Interactive multi-round approval boards where every human click streams back to the agent.",
+			Instructions: MCPServerNotesText,
+			Tools: func(s *ccd.Server) []toolserver.Tool {
+				return NewToolRuntime(ToolRuntimeConfig{
+					OpenClient: func(_ context.Context) (*Client, error) {
+						return newServerClient(s), nil
+					},
+					Assets: ast,
+				}).Tools()
+			},
+		},
 		BootReconcile: func(ctx context.Context, s *ccd.Server) error {
 			if err := ast.Prepare(); err != nil {
 				return err

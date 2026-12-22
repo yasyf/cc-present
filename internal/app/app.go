@@ -188,8 +188,8 @@ func Deps() cmd.Deps {
 			}
 			return l.Stop(ctx)
 		},
-		ClaudePID:     procs.ClaudePID,
-		WindowAlive:   procs.LiveClaude,
+		ClaudePID:     procs.WindowPID,
+		WindowAlive:   procs.LiveWindow,
 		TerminalEvent: func(t string) bool { return t == ccdaemon.EventPresentClosed },
 		Serve:         serve,
 		ChannelTools:  channelTools,

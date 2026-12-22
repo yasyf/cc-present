@@ -1,4 +1,4 @@
-package cli
+package docprep
 
 import (
 	"encoding/json"
@@ -51,10 +51,19 @@ func codeBlock(t *testing.T, raw string) *doc.Code {
 	return b.(*doc.Code)
 }
 
+func mustDoc(t *testing.T, raw string) *doc.Doc {
+	t.Helper()
+	dd := &doc.Doc{}
+	if err := json.Unmarshal([]byte(raw), dd); err != nil {
+		t.Fatalf("decode doc: %v", err)
+	}
+	return dd
+}
+
 func TestFillCode(t *testing.T) {
 	root, head := gitRepo(t, map[string]string{"cmd/main.go": mainGo})
 	c := codeBlock(t, `{"id":"c1","type":"code","src":"cmd/main.go","lines":"3-5","highlight":"4","pins":[{"line":4,"title":"prints"}]}`)
-	if err := fillCode(t.Context(), []doc.Block{c}, root); err != nil {
+	if err := FillCode(t.Context(), []doc.Block{c}, root); err != nil {
 		t.Fatalf("fillCode: %v", err)
 	}
 	want := "func main() {\n\tprintln(\"hi\")\n}"
@@ -69,7 +78,7 @@ func TestFillCode(t *testing.T) {
 func TestFillCodeWholeFileInsideCard(t *testing.T) {
 	root, head := gitRepo(t, map[string]string{"main.go": mainGo})
 	dd := mustDoc(t, `{"version":1,"title":"T","blocks":[{"id":"k1","type":"card","children":[{"id":"c1","type":"code","lang":"golang","src":"main.go"}]}]}`)
-	if err := fillCode(t.Context(), dd.Blocks, root); err != nil {
+	if err := FillCode(t.Context(), dd.Blocks, root); err != nil {
 		t.Fatalf("fillCode: %v", err)
 	}
 	c := dd.Blocks[0].(*doc.Card).Children[0].(*doc.Code)
@@ -84,7 +93,7 @@ func TestFillCodeStampsWorkingTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := codeBlock(t, `{"id":"c1","type":"code","src":"main.go","lines":"1"}`)
-	if err := fillCode(t.Context(), []doc.Block{c}, root); err != nil {
+	if err := FillCode(t.Context(), []doc.Block{c}, root); err != nil {
 		t.Fatalf("fillCode: %v", err)
 	}
 	if c.Sha != head+"+wt" {
@@ -125,12 +134,12 @@ func TestFillCodeRefuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := codeBlock(t, fmt.Sprintf(`{"id":"c1","type":"code",%s}`, tt.src))
-			err := fillCode(t.Context(), []doc.Block{c}, root)
+			err := FillCode(t.Context(), []doc.Block{c}, root)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("fillCode() err = %v, want containing %q", err, tt.want)
+				t.Fatalf("FillCode() err = %v, want containing %q", err, tt.want)
 			}
 			if !strings.HasPrefix(err.Error(), `code "c1": `) {
-				t.Fatalf("fillCode() err = %v, want it to name the block", err)
+				t.Fatalf("FillCode() err = %v, want it to name the block", err)
 			}
 			if c.Code != "" {
 				t.Fatalf("code = %q, want unfilled", c.Code)
@@ -146,13 +155,13 @@ func TestFillCodeJoinsErrorsPerBlock(t *testing.T) {
 		codeBlock(t, `{"id":"b","type":"code","src":"main.go"}`),
 		codeBlock(t, `{"id":"c","type":"code","src":"y.go"}`),
 	}
-	err := fillCode(t.Context(), blocks, root)
+	err := FillCode(t.Context(), blocks, root)
 	if err == nil {
-		t.Fatal("fillCode() err = nil, want two failures")
+		t.Fatal("FillCode() err = nil, want two failures")
 	}
 	lines := strings.Split(err.Error(), "\n")
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], `code "a"`) || !strings.HasPrefix(lines[1], `code "c"`) {
-		t.Fatalf("fillCode() err = %q, want one line each for a and c", err)
+		t.Fatalf("FillCode() err = %q, want one line each for a and c", err)
 	}
 }
 
@@ -160,10 +169,10 @@ func TestLongCodeNudge(t *testing.T) {
 	long := codeBlock(t, fmt.Sprintf(`{"id":"long","type":"code","lang":"go","src":"a.go","code":%q}`, strings.Repeat("x\n", 40)+"x"))
 	short := codeBlock(t, fmt.Sprintf(`{"id":"short","type":"code","lang":"go","src":"b.go","code":%q}`, strings.Repeat("x\n", 39)+"x"))
 	pasted := codeBlock(t, fmt.Sprintf(`{"id":"pasted","type":"code","lang":"go","code":%q}`, strings.Repeat("x\n", 60)))
-	got := longCodeNudge([]doc.Block{long, short, pasted})
+	got := LongCodeNudge([]doc.Block{long, short, pasted})
 	want := "hint: code long shows more than 40 lines; slice src with lines to the part that carries the point"
 	if got != want {
-		t.Fatalf("longCodeNudge() = %q, want %q", got, want)
+		t.Fatalf("LongCodeNudge() = %q, want %q", got, want)
 	}
 }
 

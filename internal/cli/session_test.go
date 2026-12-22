@@ -41,6 +41,7 @@ func TestResolveSessionPriorityChain(t *testing.T) {
 	clearEnv := func(t *testing.T) {
 		t.Helper()
 		t.Setenv("CC_PRESENT_SESSION_ID", "")
+		t.Setenv(delivery.PiSessionEnv, "")
 		t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 		t.Setenv("GROK_SESSION_ID", "")
 		t.Setenv(delivery.CursorAgentSocketEnv, "")

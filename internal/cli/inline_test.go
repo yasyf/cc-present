@@ -5,13 +5,45 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yasyf/cc-present/internal/assets"
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/docprep"
 )
+
+const mainGo = "package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"
+
+func gitRepo(t *testing.T, files map[string]string) (string, string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := t.TempDir()
+	for name, body := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) string {
+		//nolint:gosec // G204: test git setup over a t.TempDir() repo.
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-q", "-m", "init")
+	return dir, git("rev-parse", "--short", "HEAD")
+}
 
 func writeImage(t *testing.T, content []byte) string {
 	t.Helper()
@@ -36,7 +68,7 @@ func TestInlineImagesRewritesLocal(t *testing.T) {
 	png := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{3}, 8)...)
 	path := writeImage(t, png)
 	blk := imageBlock(t, path)
-	if err := inlineImages([]doc.Block{blk}, localUploader); err != nil {
+	if err := docprep.InlineImages([]doc.Block{blk}, docprep.LocalUploader); err != nil {
 		t.Fatalf("inline: %v", err)
 	}
 	want := "asset:" + assets.SHA(png)
@@ -52,7 +84,7 @@ func TestInlineImagesLeavesResolvedSrc(t *testing.T) {
 		"data:image/png;base64,AAAA",
 	} {
 		blk := imageBlock(t, src)
-		if err := inlineImages([]doc.Block{blk}, func(string, doc.AssetKind) (string, error) {
+		if err := docprep.InlineImages([]doc.Block{blk}, func(string, doc.AssetKind) (string, error) {
 			t.Fatal("uploader called for a resolved src")
 			return "", nil
 		}); err != nil {
@@ -72,7 +104,7 @@ func TestInlineImagesRecursesIntoCards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode card: %v", err)
 	}
-	if err := inlineImages([]doc.Block{blk}, localUploader); err != nil {
+	if err := docprep.InlineImages([]doc.Block{blk}, docprep.LocalUploader); err != nil {
 		t.Fatalf("inline: %v", err)
 	}
 	child := blk.(*doc.Card).Children[0].(*doc.Image)
@@ -84,14 +116,14 @@ func TestInlineImagesRecursesIntoCards(t *testing.T) {
 func TestInlineImagesErrors(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
 		blk := imageBlock(t, filepath.Join(t.TempDir(), "absent.png"))
-		if err := inlineImages([]doc.Block{blk}, localUploader); err == nil || !strings.Contains(err.Error(), "not found") {
+		if err := docprep.InlineImages([]doc.Block{blk}, docprep.LocalUploader); err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Fatalf("err = %v, want 'not found'", err)
 		}
 	})
 	t.Run("oversize file", func(t *testing.T) {
 		path := writeImage(t, bytes.Repeat([]byte{1}, assets.MaxBytes+1))
 		blk := imageBlock(t, path)
-		if err := inlineImages([]doc.Block{blk}, localUploader); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		if err := docprep.InlineImages([]doc.Block{blk}, docprep.LocalUploader); err == nil || !strings.Contains(err.Error(), "exceeds") {
 			t.Fatalf("err = %v, want 'exceeds'", err)
 		}
 	})
@@ -107,7 +139,7 @@ func TestDryRunFlow(t *testing.T) {
 	if err := json.Unmarshal([]byte(valid), dd); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if err := inlineImages(dd.Blocks, localUploader); err != nil {
+	if err := docprep.InlineImages(dd.Blocks, docprep.LocalUploader); err != nil {
 		t.Fatalf("inline: %v", err)
 	}
 	if err := dd.Validate(doc.NoPacks); err != nil {
@@ -145,7 +177,7 @@ func TestInlineImagesRewritesPRAndPRGroupsPostersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := inlineImages([]doc.Block{prBlk}, localUploader); err != nil {
+	if err := docprep.InlineImages([]doc.Block{prBlk}, docprep.LocalUploader); err != nil {
 		t.Fatal(err)
 	}
 	pr := prBlk.(*doc.PR)
@@ -160,7 +192,7 @@ func TestInlineImagesRewritesPRAndPRGroupsPostersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := inlineImages([]doc.Block{pgBlk}, localUploader); err != nil {
+	if err := docprep.InlineImages([]doc.Block{pgBlk}, docprep.LocalUploader); err != nil {
 		t.Fatal(err)
 	}
 	rows := pgBlk.(*doc.PRGroups).Groups[0].PRs
@@ -216,7 +248,7 @@ func TestInlineUIPageMediaRewritesLocalPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if err := inlineImages([]doc.Block{blk}, localUploader); err != nil {
+	if err := docprep.InlineImages([]doc.Block{blk}, docprep.LocalUploader); err != nil {
 		t.Fatalf("inline: %v", err)
 	}
 

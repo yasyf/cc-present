@@ -1,4 +1,4 @@
-package cli
+package docprep
 
 import (
 	"context"
@@ -21,7 +21,7 @@ const poolGo = "package pool\n\n// one\n// two\n// three\n// four\n// five\n// s
 type memStore map[string]assets.Snippet
 
 func (m memStore) put(s assets.Snippet) (string, error) {
-	sha, err := localSnippetStore(s)
+	sha, err := LocalSnippetStore(s)
 	m[sha] = s
 	return sha, err
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yasyf/cc-present/internal/assets"
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/docprep"
 	"github.com/yasyf/cc-present/internal/packs"
 )
 
@@ -228,7 +229,7 @@ func TestValidateShowPage(t *testing.T) {
 		t.Fatalf("validateShowPage valid = %v, want nil", err)
 	}
 
-	if err := inlineImages([]doc.Block{page.block}, localUploader); err != nil {
+	if err := docprep.InlineImages([]doc.Block{page.block}, docprep.LocalUploader); err != nil {
 		t.Fatalf("inlineImages: %v", err)
 	}
 	encoded, err := json.Marshal(page.block)

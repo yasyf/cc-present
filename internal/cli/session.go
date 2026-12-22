@@ -51,7 +51,7 @@ func resolveSessionWith(ctx context.Context, flagSession, cwd string, claudePID 
 	if s := strings.TrimSpace(flagSession); s != "" {
 		return s
 	}
-	for _, key := range []string{sessionEnvCCPresent, sessionEnvClaude, sessionEnvGrok} {
+	for _, key := range []string{sessionEnvCCPresent, delivery.PiSessionEnv, sessionEnvClaude, sessionEnvGrok} {
 		if s := strings.TrimSpace(deps.getenv(key)); s != "" {
 			return s
 		}

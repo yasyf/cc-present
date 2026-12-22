@@ -24,6 +24,7 @@ import (
 	"github.com/yasyf/cc-present/internal/assets"
 	ccdaemon "github.com/yasyf/cc-present/internal/daemon"
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/docprep"
 	"github.com/yasyf/cc-present/internal/slackcards"
 	"github.com/yasyf/cc-present/internal/state"
 )
@@ -42,7 +43,7 @@ func newAskCmd(d cmd.Deps) *cobra.Command {
 			}
 			blk, err := doc.DecodeBlock(raw)
 			if err != nil {
-				return jsonErrorAt(raw, err)
+				return docprep.JSONErrorAt(raw, err)
 			}
 			card, ok := blk.(*doc.Card)
 			if !ok {
@@ -72,7 +73,7 @@ func newAskCmd(d cmd.Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := inlineImages([]doc.Block{card}, httpUploader(port)); err != nil {
+			if err := docprep.InlineImages([]doc.Block{card}, docprep.HTTPUploader(port)); err != nil {
 				return err
 			}
 			res, _, err := mirror(ctx, cl, board{sess, scope, pid, w}, w, false, question{card, ch, nil, nil}, ts, c.ErrOrStderr())

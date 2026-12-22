@@ -10,6 +10,7 @@ import (
 
 	ccdaemon "github.com/yasyf/cc-present/internal/daemon"
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/docprep"
 )
 
 // reducedFixture is a reduced-state document with a top-level markdown, a card
@@ -123,9 +124,9 @@ func interactionKeys(t *testing.T, raw json.RawMessage, group string) []string {
 }
 
 func TestFilterBlockNarrowsAnnotationsTriageAndViewed(t *testing.T) {
-	got, err := filterBlock(json.RawMessage(reducedFixture), "in1", shownIn(t, "in1"))
+	got, err := ccdaemon.FilterBlock(json.RawMessage(reducedFixture), "in1", shownIn(t, "in1"))
 	if err != nil {
-		t.Fatalf("filterBlock() error = %v", err)
+		t.Fatalf("ccdaemon.FilterBlock() error = %v", err)
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(got, &m); err != nil {
@@ -181,9 +182,9 @@ func TestFilterBlockKeepsARemovedCardsAnswers(t *testing.T) {
 	show := shownIn(t, "card1")
 	show.OnBoard = false
 	show.Events = []ccdaemon.BlockEvent{{Type: ccdaemon.EventChoiceSelected, Origin: "human", Round: 1, Payload: json.RawMessage(`{"blockId":"ch1","optionIds":["o1"]}`)}}
-	got, err := filterBlock(raw, "card1", show)
+	got, err := ccdaemon.FilterBlock(raw, "card1", show)
 	if err != nil {
-		t.Fatalf("filterBlock() error = %v", err)
+		t.Fatalf("ccdaemon.FilterBlock() error = %v", err)
 	}
 	if ids := docBlockIDs(t, got); !slices.Equal(ids, []string{"card1"}) {
 		t.Fatalf("doc block ids = %v, want the card as last shown", ids)
@@ -240,9 +241,9 @@ func TestFilterBlock(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := filterBlock(json.RawMessage(reducedFixture), tt.id, shownIn(t, tt.id))
+			got, err := ccdaemon.FilterBlock(json.RawMessage(reducedFixture), tt.id, shownIn(t, tt.id))
 			if err != nil {
-				t.Fatalf("filterBlock() error = %v", err)
+				t.Fatalf("ccdaemon.FilterBlock() error = %v", err)
 			}
 			if ids := docBlockIDs(t, got); !slices.Equal(ids, tt.wantDoc) {
 				t.Fatalf("doc block ids = %v, want %v", ids, tt.wantDoc)
@@ -264,29 +265,6 @@ func TestFilterBlock(t *testing.T) {
 				if keys := interactionKeys(t, got, g.group); !slices.Equal(keys, g.want) {
 					t.Fatalf("%s keys = %v, want %v", g.group, keys, g.want)
 				}
-			}
-		})
-	}
-}
-
-func TestLineCol(t *testing.T) {
-	tests := []struct {
-		name     string
-		data     string
-		offset   int64
-		wantLine int
-		wantCol  int
-	}{
-		{"first line bracket", `{ "a": ]`, 8, 1, 8},
-		{"multiline second comma", "{\n  \"version\": 1,\n  \"title\": \"T\",,\n}", 34, 3, 16},
-		{"offset one is start", "abc", 1, 1, 1},
-		{"offset past end clamps", "ab\ncd", 100, 2, 2},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			line, col := lineCol([]byte(tt.data), tt.offset)
-			if line != tt.wantLine || col != tt.wantCol {
-				t.Fatalf("lineCol() = (%d, %d), want (%d, %d)", line, col, tt.wantLine, tt.wantCol)
 			}
 		})
 	}
@@ -329,9 +307,9 @@ func TestJSONErrorAt(t *testing.T) {
 			if tt.err == nil {
 				t.Fatal("test setup: err is nil")
 			}
-			got := jsonErrorAt(tt.raw, tt.err)
+			got := docprep.JSONErrorAt(tt.raw, tt.err)
 			if got.Error() != tt.want {
-				t.Fatalf("jsonErrorAt() = %q, want %q", got.Error(), tt.want)
+				t.Fatalf("docprep.JSONErrorAt() = %q, want %q", got.Error(), tt.want)
 			}
 		})
 	}
@@ -362,16 +340,16 @@ func historyBlockIDs(t *testing.T, r map[string]json.RawMessage) []string {
 }
 
 func TestStripDocs(t *testing.T) {
-	got, err := stripDocs(json.RawMessage(reducedFixture))
+	got, err := ccdaemon.StripDocs(json.RawMessage(reducedFixture))
 	if err != nil {
-		t.Fatalf("stripDocs() error = %v", err)
+		t.Fatalf("ccdaemon.StripDocs() error = %v", err)
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(got, &m); err != nil {
 		t.Fatalf("unmarshal state: %v", err)
 	}
 	if _, ok := m["doc"]; ok {
-		t.Fatal("stripDocs() kept the doc key")
+		t.Fatal("ccdaemon.StripDocs() kept the doc key")
 	}
 	var fixture map[string]json.RawMessage
 	if err := json.Unmarshal(json.RawMessage(reducedFixture), &fixture); err != nil {
@@ -406,9 +384,9 @@ func TestStripDocs(t *testing.T) {
 }
 
 func TestFilterBlockThenStripDocsNarrowsHistory(t *testing.T) {
-	filtered, err := filterBlock(json.RawMessage(reducedFixture), "ch1", shownIn(t, "ch1"))
+	filtered, err := ccdaemon.FilterBlock(json.RawMessage(reducedFixture), "ch1", shownIn(t, "ch1"))
 	if err != nil {
-		t.Fatalf("filterBlock() error = %v", err)
+		t.Fatalf("ccdaemon.FilterBlock() error = %v", err)
 	}
 	history := historyRounds(t, filtered)
 	var blocks []struct {
@@ -429,9 +407,9 @@ func TestFilterBlockThenStripDocsNarrowsHistory(t *testing.T) {
 			t.Fatalf("history %s = %s, want %s", key, got, want)
 		}
 	}
-	got, err := stripDocs(filtered)
+	got, err := ccdaemon.StripDocs(filtered)
 	if err != nil {
-		t.Fatalf("stripDocs() error = %v", err)
+		t.Fatalf("ccdaemon.StripDocs() error = %v", err)
 	}
 	if ids := historyBlockIDs(t, historyRounds(t, got)[0]); !slices.Equal(ids, []string{"card1"}) {
 		t.Fatalf("history blockIds = %v, want [card1]", ids)
@@ -536,9 +514,9 @@ func TestNestReplies(t *testing.T) {
 		`{"id":"f1","text":"shorter","replies":[{"id":"r1","md":"cut","re":"f1"},{"id":"r3","md":"cut more","re":"f1"}]},` +
 		`{"id":"f2","text":"why?","replies":[{"id":"r5","md":"on f2","re":"f2"}]}]},` +
 		`"replies":{"ap1":[{"id":"r2","md":"general"},{"id":"r4","md":"lost","re":"f9"}]}}`
-	got, err := nestReplies(json.RawMessage(in))
+	got, err := ccdaemon.NestReplies(json.RawMessage(in))
 	if err != nil {
-		t.Fatalf("nestReplies() error = %v", err)
+		t.Fatalf("ccdaemon.NestReplies() error = %v", err)
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(got, &m); err != nil {

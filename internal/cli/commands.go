@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,9 +17,9 @@ import (
 	"github.com/yasyf/cc-present/internal/app"
 	ccdaemon "github.com/yasyf/cc-present/internal/daemon"
 	"github.com/yasyf/cc-present/internal/doc"
+	"github.com/yasyf/cc-present/internal/docprep"
 	"github.com/yasyf/cc-present/internal/packs"
 	"github.com/yasyf/cc-present/internal/slackcards"
-	"github.com/yasyf/cc-present/internal/state"
 	"github.com/yasyf/cc-present/internal/version"
 )
 
@@ -65,20 +64,6 @@ func readInput(arg string, in io.Reader) ([]byte, error) {
 	return os.ReadFile(arg)
 }
 
-// validateRoundFlags rejects an unknown --round value and a --round-title given
-// without --round new — the two client-side usage errors caught before dialing.
-func validateRoundFlags(round, roundTitle string) error {
-	switch round {
-	case "", "current", "new":
-	default:
-		return errors.New(`--round must be "current" or "new"`)
-	}
-	if roundTitle != "" && round != "new" {
-		return errors.New(`--round-title requires --round new`)
-	}
-	return nil
-}
-
 func client(ctx context.Context, d cmd.Deps) (*ccdaemon.Client, error) {
 	raw, err := d.NewClient(ctx)
 	if err != nil {
@@ -87,61 +72,22 @@ func client(ctx context.Context, d cmd.Deps) (*ccdaemon.Client, error) {
 	return ccdaemon.NewClient(raw), nil
 }
 
-// jsonErrorAt annotates a JSON syntax error with the line and column of the
-// offending byte in raw; any other error passes through unchanged. A nested
-// block's type error offsets a RawMessage sub-slice, not raw, so it stays bare.
-func jsonErrorAt(raw []byte, err error) error {
-	var se *json.SyntaxError
-	if !errors.As(err, &se) {
-		return err
-	}
-	line, col := lineCol(raw, se.Offset)
-	return fmt.Errorf("%w (line %d, column %d)", err, line, col)
-}
-
-// lineCol maps a 1-based json byte offset (the count read when the error fired,
-// so the offending byte is the last one) to its 1-based line and column.
-func lineCol(data []byte, offset int64) (int, int) {
-	if offset > int64(len(data)) {
-		offset = int64(len(data))
-	}
-	pos := offset - 1
-	if pos < 0 {
-		pos = 0
-	}
-	line, col := 1, 1
-	for _, b := range data[:pos] {
-		if b == '\n' {
-			line++
-			col = 1
-		} else {
-			col++
-		}
-	}
-	return line, col
-}
-
-// dryRunReport fills code blocks from their src, links references, and inlines
-// any local image against the content-addressed store, then runs the
-// whole-document validator, returning the text to print (with any unresolved
-// references) and whether the document passed; a false result maps to a
-// non-zero exit at the call site.
 func dryRunReport(ctx context.Context, dd *doc.Doc, pt doc.PackTypes, root string) (string, bool) {
-	if err := fillCode(ctx, dd.Blocks, root); err != nil {
+	if err := docprep.FillCode(ctx, dd.Blocks, root); err != nil {
 		return err.Error(), false
 	}
-	unresolved, err := linkRefs(ctx, root, dd.Sources, dd.Blocks, localSnippetStore)
+	unresolved, err := docprep.LinkRefs(ctx, root, dd.Sources, dd.Blocks, docprep.LocalSnippetStore)
 	if err != nil {
 		return err.Error(), false
 	}
-	if err := inlineImages(dd.Blocks, localUploader); err != nil {
+	if err := docprep.InlineImages(dd.Blocks, docprep.LocalUploader); err != nil {
 		return err.Error(), false
 	}
 	if err := dd.Validate(pt); err != nil {
 		return err.Error(), false
 	}
 	lines := []string{"ok"}
-	if hint := unresolvedRefsHint(unresolved); hint != "" {
+	if hint := docprep.UnresolvedRefsHint(unresolved); hint != "" {
 		lines = append(lines, hint)
 	}
 	for _, b := range dd.Blocks {
@@ -152,8 +98,6 @@ func dryRunReport(ctx context.Context, dd *doc.Doc, pt doc.PackTypes, root strin
 	return strings.Join(lines, "\n"), true
 }
 
-// liveSources reads the source aliases of the artifact's current document, so
-// update-block resolves alias references against the doc it lands in.
 func liveSources(ctx context.Context, cl *ccdaemon.Client, sess, scope string, pid int) (map[string]string, error) {
 	raw, _, err := cl.Outcomes(ctx, sess, scope, pid, ccdaemon.OutcomeLive)
 	if err != nil {
@@ -170,68 +114,8 @@ func liveSources(ctx context.Context, cl *ccdaemon.Client, sess, scope string, p
 	return st.Doc.Sources, nil
 }
 
-// blockDoc wraps a lone block in a minimal envelope so update-block --dry-run
-// reuses the whole-document validator, checking the block as the top-level block
-// update-block inserts it as.
 func blockDoc(b doc.Block) *doc.Doc {
 	return &doc.Doc{Version: 1, Title: "dry-run", Blocks: []doc.Block{b}}
-}
-
-// stripDocs drops the top-level "doc" key from reduced-state JSON and cuts each
-// closed round's frozen blocks down to their ids, so outcomes --no-doc emits
-// only the human interactions and round partition.
-func stripDocs(raw json.RawMessage) (json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	delete(m, "doc")
-	rounds, err := mapHistory(m["rounds"], func(r map[string]json.RawMessage) error {
-		var blocks []struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(r["blocks"], &blocks); err != nil {
-			return err
-		}
-		ids := make([]string, len(blocks))
-		for i, b := range blocks {
-			ids[i] = b.ID
-		}
-		idsJSON, err := json.Marshal(ids)
-		if err != nil {
-			return err
-		}
-		delete(r, "blocks")
-		r["blockIds"] = idsJSON
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	m["rounds"] = rounds
-	return json.Marshal(m)
-}
-
-func mapHistory(raw json.RawMessage, fn func(map[string]json.RawMessage) error) (json.RawMessage, error) {
-	var rounds map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &rounds); err != nil {
-		return nil, err
-	}
-	var history []map[string]json.RawMessage
-	if err := json.Unmarshal(rounds["history"], &history); err != nil {
-		return nil, err
-	}
-	for _, r := range history {
-		if err := fn(r); err != nil {
-			return nil, err
-		}
-	}
-	historyJSON, err := json.Marshal(history)
-	if err != nil {
-		return nil, err
-	}
-	rounds["history"] = historyJSON
-	return json.Marshal(rounds)
 }
 
 func startMode(fresh, replace bool) ccdaemon.StartMode {
@@ -282,21 +166,21 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 				if err := json.Unmarshal(raw, dd); err != nil {
 					return fmt.Errorf("decode doc: %w", err)
 				}
-				if err := fillCode(ctx, dd.Blocks, root); err != nil {
+				if err := docprep.FillCode(ctx, dd.Blocks, root); err != nil {
 					return err
 				}
 				subjectID, port, err := cl.Resolve(ctx, sess, scope, pid)
 				if err != nil {
 					return err
 				}
-				unresolved, err := linkRefs(ctx, root, dd.Sources, dd.Blocks, httpSnippetStore(port))
+				unresolved, err := docprep.LinkRefs(ctx, root, dd.Sources, dd.Blocks, docprep.HTTPSnippetStore(port))
 				if err != nil {
 					return err
 				}
-				if hint := unresolvedRefsHint(unresolved); hint != "" {
+				if hint := docprep.UnresolvedRefsHint(unresolved); hint != "" {
 					_, _ = fmt.Fprintln(c.ErrOrStderr(), hint)
 				}
-				if err := inlineImages(dd.Blocks, httpUploader(port)); err != nil {
+				if err := docprep.InlineImages(dd.Blocks, docprep.HTTPUploader(port)); err != nil {
 					return err
 				}
 				if docJSON, err = json.Marshal(dd); err != nil {
@@ -380,22 +264,6 @@ func printWarnings(c *cobra.Command, warnings []string) {
 	}
 }
 
-func withRetired(raw json.RawMessage, retired []string) (json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	if retired == nil {
-		retired = []string{}
-	}
-	ids, err := json.Marshal(retired)
-	if err != nil {
-		return nil, err
-	}
-	m["retired"] = ids
-	return json.Marshal(m)
-}
-
 func printStart(c *cobra.Command, subjectID, url string, tailnet []string, channel string) {
 	out := c.OutOrStdout()
 	_, _ = fmt.Fprintf(out, "session: %s\n", subjectID)
@@ -421,7 +289,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 		Short: "Replace the artifact's document",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			if err := validateRoundFlags(round, roundTitle); err != nil {
+			if err := docprep.ValidateRoundFlags(round, roundTitle); err != nil {
 				return err
 			}
 			raw, err := readInput(args[0], c.InOrStdin())
@@ -430,7 +298,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 			}
 			dd := &doc.Doc{}
 			if err := json.Unmarshal(raw, dd); err != nil {
-				return fmt.Errorf("decode doc: %w", jsonErrorAt(raw, err))
+				return fmt.Errorf("decode doc: %w", docprep.JSONErrorAt(raw, err))
 			}
 			if dryRun {
 				cfg, err := app.ReadConfig()
@@ -438,7 +306,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 					return err
 				}
 				msg, ok := dryRunReport(c.Context(), dd, packs.Load(c.Context(), cfg.PackDirs, cfg.DisabledPacks), root)
-				if hint := longCodeNudge(dd.Blocks); hint != "" {
+				if hint := docprep.LongCodeNudge(dd.Blocks); hint != "" {
 					_, _ = fmt.Fprintln(c.ErrOrStderr(), hint)
 				}
 				_, _ = fmt.Fprintln(c.OutOrStdout(), msg)
@@ -448,7 +316,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 				return nil
 			}
 			ctx := c.Context()
-			if err := fillCode(ctx, dd.Blocks, root); err != nil {
+			if err := docprep.FillCode(ctx, dd.Blocks, root); err != nil {
 				return err
 			}
 			if err := d.EnsureCurrent(ctx); err != nil {
@@ -468,11 +336,11 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 			if subjectID == "" {
 				return ccdaemon.NoArtifact(sess)
 			}
-			unresolved, err := linkRefs(ctx, root, dd.Sources, dd.Blocks, httpSnippetStore(port))
+			unresolved, err := docprep.LinkRefs(ctx, root, dd.Sources, dd.Blocks, docprep.HTTPSnippetStore(port))
 			if err != nil {
 				return err
 			}
-			if err := inlineImages(dd.Blocks, httpUploader(port)); err != nil {
+			if err := docprep.InlineImages(dd.Blocks, docprep.HTTPUploader(port)); err != nil {
 				return err
 			}
 			docJSON, err := json.Marshal(dd)
@@ -499,10 +367,10 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 			for _, u := range res.TailnetURLs {
 				_, _ = fmt.Fprintf(out, "tailnet: %s\n", u)
 			}
-			if hint := longCodeNudge(dd.Blocks); hint != "" {
+			if hint := docprep.LongCodeNudge(dd.Blocks); hint != "" {
 				_, _ = fmt.Fprintln(c.ErrOrStderr(), hint)
 			}
-			if hint := unresolvedRefsHint(unresolved); hint != "" {
+			if hint := docprep.UnresolvedRefsHint(unresolved); hint != "" {
 				_, _ = fmt.Fprintln(c.ErrOrStderr(), hint)
 			}
 			if err := syncSlack(ctx, cl, board{sess, scope, pid, w}, out, c.ErrOrStderr(), before, dd.Blocks, nil); err != nil {
@@ -538,7 +406,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 		Short: "Insert or replace a single block",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			if err := validateRoundFlags(round, roundTitle); err != nil {
+			if err := docprep.ValidateRoundFlags(round, roundTitle); err != nil {
 				return err
 			}
 			raw, err := readInput(args[0], c.InOrStdin())
@@ -547,7 +415,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 			}
 			blk, err := doc.DecodeBlock(raw)
 			if err != nil {
-				return jsonErrorAt(raw, err)
+				return docprep.JSONErrorAt(raw, err)
 			}
 			if dryRun {
 				cfg, err := app.ReadConfig()
@@ -555,7 +423,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 					return err
 				}
 				msg, ok := dryRunReport(c.Context(), blockDoc(blk), packs.Load(c.Context(), cfg.PackDirs, cfg.DisabledPacks), root)
-				if hint := longCodeNudge([]doc.Block{blk}); hint != "" {
+				if hint := docprep.LongCodeNudge([]doc.Block{blk}); hint != "" {
 					_, _ = fmt.Fprintln(c.ErrOrStderr(), hint)
 				}
 				_, _ = fmt.Fprintln(c.OutOrStdout(), msg)
@@ -565,7 +433,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 				return nil
 			}
 			ctx := c.Context()
-			if err := fillCode(ctx, []doc.Block{blk}, root); err != nil {
+			if err := docprep.FillCode(ctx, []doc.Block{blk}, root); err != nil {
 				return err
 			}
 			if err := d.EnsureCurrent(ctx); err != nil {
@@ -589,11 +457,11 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			unresolved, err := linkRefs(ctx, root, sources, []doc.Block{blk}, httpSnippetStore(port))
+			unresolved, err := docprep.LinkRefs(ctx, root, sources, []doc.Block{blk}, docprep.HTTPSnippetStore(port))
 			if err != nil {
 				return err
 			}
-			if err := inlineImages([]doc.Block{blk}, httpUploader(port)); err != nil {
+			if err := docprep.InlineImages([]doc.Block{blk}, docprep.HTTPUploader(port)); err != nil {
 				return err
 			}
 			blockJSON, err := json.Marshal(blk)
@@ -616,10 +484,10 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 			if res.Rev > 0 {
 				_, _ = fmt.Fprintf(c.OutOrStdout(), "rev: %d\n", res.Rev)
 			}
-			if hint := longCodeNudge([]doc.Block{blk}); hint != "" {
+			if hint := docprep.LongCodeNudge([]doc.Block{blk}); hint != "" {
 				_, _ = fmt.Fprintln(c.ErrOrStderr(), hint)
 			}
-			if hint := unresolvedRefsHint(unresolved); hint != "" {
+			if hint := docprep.UnresolvedRefsHint(unresolved); hint != "" {
 				_, _ = fmt.Fprintln(c.ErrOrStderr(), hint)
 			}
 			if err := syncSlack(ctx, cl, board{sess, scope, pid, w}, c.OutOrStdout(), c.ErrOrStderr(), before, []doc.Block{blk}, res.Reworded); err != nil {
@@ -864,7 +732,7 @@ func newOutcomesCmd(d cmd.Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if read.Delta, err = withRev(read.Delta, read.Rev); err != nil {
+			if read.Delta, err = ccdaemon.WithRev(read.Delta, read.Rev); err != nil {
 				return err
 			}
 			raw := read.Delta
@@ -877,10 +745,10 @@ func newOutcomesCmd(d cmd.Deps) *cobra.Command {
 					}
 					show = &found
 				}
-				if raw, err = shapeState(read, show, block, noDoc); err != nil {
+				if raw, err = ccdaemon.ShapeState(read, show, block, noDoc); err != nil {
 					return err
 				}
-				if raw, err = withRev(raw, read.Rev); err != nil {
+				if raw, err = ccdaemon.WithRev(raw, read.Rev); err != nil {
 					return err
 				}
 			}
@@ -901,227 +769,6 @@ func newOutcomesCmd(d cmd.Deps) *cobra.Command {
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	c.MarkFlagsMutuallyExclusive("since", "new", "all", "block")
 	return c
-}
-
-// withRev adds the board rev a read saw to its JSON object, the rev a write
-// built from the read passes as --rev.
-func withRev(raw json.RawMessage, rev int64) (json.RawMessage, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	m["rev"] = json.RawMessage(strconv.FormatInt(rev, 10))
-	return json.Marshal(m)
-}
-
-func withOwners(raw json.RawMessage, owners map[string]string) (json.RawMessage, error) {
-	if len(owners) == 0 {
-		return raw, nil
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(owners)
-	if err != nil {
-		return nil, err
-	}
-	m["owners"] = encoded
-	return json.Marshal(m)
-}
-
-func shapeState(read ccdaemon.OutcomesRead, show *ccdaemon.BlockShow, block string, noDoc bool) (json.RawMessage, error) {
-	raw, err := withRetired(read.State, read.Retired)
-	if err != nil {
-		return nil, err
-	}
-	if raw, err = nestReplies(raw); err != nil {
-		return nil, err
-	}
-	if block == "" {
-		return withOwners(raw, read.Owners)
-	}
-	if raw, err = filterBlock(raw, block, *show); err != nil {
-		return nil, err
-	}
-	if noDoc {
-		return stripDocs(raw)
-	}
-	return raw, nil
-}
-
-type threadedNote struct {
-	state.Feedback
-	Replies []state.Reply `json:"replies,omitempty"`
-}
-
-// nestReplies moves each reply that answers a note under that note's
-// interactions.feedback entry, so the outcomes read as threads; a reply to the
-// block itself stays in interactions.replies.
-func nestReplies(raw json.RawMessage) (json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	var in map[string]json.RawMessage
-	if err := json.Unmarshal(m["interactions"], &in); err != nil {
-		return nil, err
-	}
-	var feedback map[string][]threadedNote
-	if err := json.Unmarshal(in["feedback"], &feedback); err != nil {
-		return nil, err
-	}
-	var replies map[string][]state.Reply
-	if err := json.Unmarshal(in["replies"], &replies); err != nil {
-		return nil, err
-	}
-	notes := map[string]*threadedNote{}
-	for _, list := range feedback {
-		for i := range list {
-			notes[list[i].ID] = &list[i]
-		}
-	}
-	for block, list := range replies {
-		var loose []state.Reply
-		for _, r := range list {
-			if note, ok := notes[r.Re]; ok {
-				note.Replies = append(note.Replies, r)
-				continue
-			}
-			loose = append(loose, r)
-		}
-		if loose == nil {
-			delete(replies, block)
-			continue
-		}
-		replies[block] = loose
-	}
-	var err error
-	if in["feedback"], err = json.Marshal(feedback); err != nil {
-		return nil, err
-	}
-	if in["replies"], err = json.Marshal(replies); err != nil {
-		return nil, err
-	}
-	if m["interactions"], err = json.Marshal(in); err != nil {
-		return nil, err
-	}
-	return json.Marshal(m)
-}
-
-func filterBlock(raw json.RawMessage, id string, show ccdaemon.BlockShow) (json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	var dd doc.Doc
-	if err := json.Unmarshal(m["doc"], &dd); err != nil {
-		return nil, err
-	}
-	dd.Blocks = []doc.Block{}
-	ids, topID := []string{id}, id
-	if string(show.Top) != "null" {
-		top, err := doc.DecodeStoredBlock(show.Top)
-		if err != nil {
-			return nil, err
-		}
-		dd.Blocks, topID = []doc.Block{top}, top.BlockID()
-		if topID == id {
-			for _, c := range doc.Children(top) {
-				ids = append(ids, c.BlockID())
-			}
-		}
-	}
-	docJSON, err := json.Marshal(&dd)
-	if err != nil {
-		return nil, err
-	}
-	m["doc"] = docJSON
-	if inter, ok := m["interactions"]; ok {
-		filtered, err := filterInteractions(inter, ids)
-		if err != nil {
-			return nil, err
-		}
-		m["interactions"] = filtered
-	}
-	rounds, err := mapHistory(m["rounds"], func(r map[string]json.RawMessage) error {
-		var blocks []json.RawMessage
-		if err := json.Unmarshal(r["blocks"], &blocks); err != nil {
-			return err
-		}
-		keptBlocks := make([]json.RawMessage, 0, 1)
-		for _, b := range blocks {
-			var head struct {
-				ID string `json:"id"`
-			}
-			if err := json.Unmarshal(b, &head); err != nil {
-				return err
-			}
-			if head.ID == topID {
-				keptBlocks = append(keptBlocks, b)
-			}
-		}
-		blocksJSON, err := json.Marshal(keptBlocks)
-		if err != nil {
-			return err
-		}
-		r["blocks"] = blocksJSON
-		return filterKeyed(r, ids)
-	})
-	if err != nil {
-		return nil, err
-	}
-	m["rounds"] = rounds
-	if m["onBoard"], err = json.Marshal(show.OnBoard); err != nil {
-		return nil, err
-	}
-	if m["answers"], err = json.Marshal(show.Events); err != nil {
-		return nil, err
-	}
-	return json.Marshal(m)
-}
-
-func filterInteractions(raw json.RawMessage, ids []string) (json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	if err := filterKeyed(m, ids); err != nil {
-		return nil, err
-	}
-	return json.Marshal(m)
-}
-
-func filterKeyed(m map[string]json.RawMessage, ids []string) error {
-	for _, key := range []string{"decisions", "choices", "inputs", "packs", "feedback", "replies", "annotations", "triage", "viewed"} {
-		sub, ok := m[key]
-		if !ok {
-			continue
-		}
-		filtered, err := filterMapByKey(sub, ids)
-		if err != nil {
-			return err
-		}
-		m[key] = filtered
-	}
-	return nil
-}
-
-func filterMapByKey(raw json.RawMessage, ids []string) (json.RawMessage, error) {
-	var mm map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &mm); err != nil {
-		return nil, err
-	}
-	out := map[string]json.RawMessage{}
-	for _, id := range ids {
-		if v, ok := mm[id]; ok {
-			out[id] = v
-		}
-	}
-	return json.Marshal(out)
 }
 
 // newVersionCmd prints the build version — the same string as --version.
