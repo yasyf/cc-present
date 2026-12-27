@@ -7,12 +7,15 @@ from captain_hook import (
     BaseHookEvent,
     CustomCondition,
     Event,
+    Harness,
     HookResult,
     Input,
     Tool,
     Warn,
     on,
 )
+
+_PI = Harness("pi")
 
 _APP_DIRS = frozenset(
     {
@@ -72,6 +75,31 @@ class AdHocPresentationHTML(CustomCondition):
     tests={
         Input(tool="Write", tool_input={"file_path": "/tmp/approval-board.html"}): Warn(pattern="WriteCanvas"),
         Input(tool="Write", tool_input={"file_path": "architecture-report.html"}): Warn(pattern="cc-present"),
+        Input(
+            tool="Write",
+            tool_input={"file_path": "/tmp/approval-board.html"},
+            env={"CAPT_HOOK_PROVIDER": "cursor"},
+        ): Warn(pattern="WriteCanvas"),
+        Input(
+            tool="Write",
+            tool_input={"file_path": "/tmp/approval-board.html"},
+            env={"CAPT_HOOK_PROVIDER": "pi"},
+        ): Warn(pattern=r"present_start.*cc-present show"),
+        Input(
+            tool="Write",
+            tool_input={"path": "architecture-report.html"},
+            env={"CAPT_HOOK_PROVIDER": "pi"},
+        ): Warn(pattern="present_start"),
+        Input(
+            tool="Write",
+            tool_input={"file_path": "web/src/index.html"},
+            env={"CAPT_HOOK_PROVIDER": "pi"},
+        ): Allow(),
+        Input(
+            tool="Read",
+            file="architecture-report.html",
+            env={"CAPT_HOOK_PROVIDER": "pi"},
+        ): Allow(),
         Input(tool="Write", tool_input={"file_path": "web/src/index.html"}): Allow(),
         Input(tool="Write", tool_input={"file_path": "public/report.html"}): Allow(),
         Input(tool="Write", tool_input={"file_path": "index.html"}): Allow(),
@@ -79,6 +107,11 @@ class AdHocPresentationHTML(CustomCondition):
     },
 )
 def guide_canvas_or_present(evt: BaseHookEvent) -> HookResult:
+    if _PI.check(evt):
+        return evt.context(
+            "Avoid writing ad-hoc standalone HTML for presentations. "
+            "Use `cc-present` (`present_start` or `cc-present start` for interactive boards, `cc-present show` for static pages)."
+        )
     return evt.context(
         "Avoid writing ad-hoc standalone HTML for presentations: "
         "route read-only reports, summaries, comparisons, and static visual deliverables to Cursor Canvas (`WriteCanvas`), "

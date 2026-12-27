@@ -236,7 +236,7 @@ jobs:
       # pack-less version on an older default Python.
       - name: Test capt-hook pack
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: uvx --isolated --python 3.13 'capt-hook>=12.74.0' pack test plugin
+        run: uvx --isolated --python 3.13 'capt-hook>=12.122.29' pack test plugin
       # Lockstep gate: the plugin manifest version and the binrun descriptor's
       # pinned version must agree, so a release always resolves the artifact that
       # matches the shipped plugin. tail -n +2 drops the descriptor's shebang line,

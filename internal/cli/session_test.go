@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yasyf/cc-interact/delivery"
+	"github.com/yasyf/cc-interact/procs"
 )
 
 func startFakeCursorAgentSocket(t *testing.T, agentID string) string {
@@ -33,6 +35,18 @@ func startFakeCursorAgentSocket(t *testing.T, agentID string) string {
 	return sockPath
 }
 
+func writeCLISessionEntry(t *testing.T, dir string, entry delivery.SessionEntry) {
+	t.Helper()
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatalf("marshal session entry: %v", err)
+	}
+	path := filepath.Join(dir, delivery.SanitizeSessionID(entry.ID)+".json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write session entry: %v", err)
+	}
+}
+
 func TestResolveSessionPriorityChain(t *testing.T) {
 	ctx := context.Background()
 	ws := t.TempDir()
@@ -46,11 +60,13 @@ func TestResolveSessionPriorityChain(t *testing.T) {
 		t.Setenv("GROK_SESSION_ID", "")
 		t.Setenv(delivery.CursorAgentSocketEnv, "")
 		t.Setenv("CURSOR_SESSION_ID", "")
+		t.Setenv(delivery.AgentCoreSessionsDirEnv, t.TempDir())
 	}
 
 	t.Run("flag wins over everything", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("CC_PRESENT_SESSION_ID", "env-present")
+		t.Setenv(delivery.PiSessionEnv, "env-pi")
 		t.Setenv("CLAUDE_CODE_SESSION_ID", "env-claude")
 		t.Setenv("GROK_SESSION_ID", "env-grok")
 		t.Setenv(delivery.CursorAgentSocketEnv, sock)
@@ -63,6 +79,7 @@ func TestResolveSessionPriorityChain(t *testing.T) {
 	t.Run("CC_PRESENT_SESSION_ID wins over other envs and socket", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("CC_PRESENT_SESSION_ID", "env-present")
+		t.Setenv(delivery.PiSessionEnv, "env-pi")
 		t.Setenv("CLAUDE_CODE_SESSION_ID", "env-claude")
 		t.Setenv("GROK_SESSION_ID", "env-grok")
 		t.Setenv(delivery.CursorAgentSocketEnv, sock)
@@ -72,14 +89,26 @@ func TestResolveSessionPriorityChain(t *testing.T) {
 		}
 	})
 
-	t.Run("CLAUDE_CODE_SESSION_ID wins over GROK and socket", func(t *testing.T) {
+	t.Run("CLAUDE_CODE_SESSION_ID wins over PI_SESSION_ID, GROK, and socket", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("CLAUDE_CODE_SESSION_ID", "env-claude")
+		t.Setenv(delivery.PiSessionEnv, "env-pi")
 		t.Setenv("GROK_SESSION_ID", "env-grok")
 		t.Setenv(delivery.CursorAgentSocketEnv, sock)
 
 		if got := resolveSession(ctx, "", ws, 0); got != "env-claude" {
 			t.Fatalf("resolveSession = %q, want env-claude", got)
+		}
+	})
+
+	t.Run("PI_SESSION_ID wins over GROK and socket", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv(delivery.PiSessionEnv, "env-pi")
+		t.Setenv("GROK_SESSION_ID", "env-grok")
+		t.Setenv(delivery.CursorAgentSocketEnv, sock)
+
+		if got := resolveSession(ctx, "", ws, 0); got != "env-pi" {
+			t.Fatalf("resolveSession = %q, want env-pi", got)
 		}
 	})
 
@@ -113,10 +142,72 @@ func TestResolveSessionPriorityChain(t *testing.T) {
 		}
 	})
 
-	t.Run("preserves Claude PID lookup when claudePID > 0 and no env", func(t *testing.T) {
+	t.Run("session registry resolves newest live pi session by window PID", func(t *testing.T) {
+		clearEnv(t)
+		sessionsDir := t.TempDir()
+		t.Setenv(delivery.AgentCoreSessionsDirEnv, sessionsDir)
+
+		pid := os.Getpid()
+		startedMs, err := procs.StartTime(pid)
+		if err != nil {
+			t.Fatalf("start time: %v", err)
+		}
+
+		writeCLISessionEntry(t, sessionsDir, delivery.SessionEntry{
+			V:            delivery.ProtocolVersion,
+			ID:           "pi-older",
+			Harness:      string(delivery.HarnessPi),
+			PID:          pid,
+			PIDStartedMs: startedMs,
+			Cwd:          ws,
+			StartedAt:    "2026-12-27T01:00:00Z",
+		})
+		writeCLISessionEntry(t, sessionsDir, delivery.SessionEntry{
+			V:            delivery.ProtocolVersion,
+			ID:           "pi-newest",
+			Harness:      string(delivery.HarnessPi),
+			PID:          pid,
+			PIDStartedMs: startedMs,
+			Cwd:          ws,
+			StartedAt:    "2026-12-27T01:00:00Z",
+			UpdatedAt:    "2026-12-27T02:00:00Z",
+		})
+		writeCLISessionEntry(t, sessionsDir, delivery.SessionEntry{
+			V:            delivery.ProtocolVersion,
+			ID:           "pi-stale",
+			Harness:      string(delivery.HarnessPi),
+			PID:          pid,
+			PIDStartedMs: startedMs - 60_000,
+			Cwd:          ws,
+			StartedAt:    "2026-12-27T03:00:00Z",
+		})
+
+		if got := resolveSession(ctx, "", ws, pid); got != "pi-newest" {
+			t.Fatalf("resolveSession(pid=%d) = %q, want pi-newest", pid, got)
+		}
+	})
+
+	t.Run("preserves Claude PID lookup when claudePID > 0 and no env or registry entry", func(t *testing.T) {
 		clearEnv(t)
 		if got := resolveSession(ctx, "", ws, 4242); got != "" {
 			t.Fatalf("resolveSession(claudePID=4242) = %q, want empty string for PID lookup", got)
 		}
 	})
+}
+
+func TestResolvePiProjectDir(t *testing.T) {
+	piDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(piDir, ".git"), 0o700); err != nil {
+		t.Fatalf("mkdir .git: %v", err)
+	}
+	t.Setenv(delivery.PiProjectDirEnv, piDir)
+	t.Setenv("CURSOR_PROJECT_DIR", t.TempDir())
+	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
+
+	if got := resolveScope(""); got != piDir {
+		t.Fatalf("resolveScope = %q, want %q", got, piDir)
+	}
+	if got := resolveWorkspaceRoot(context.Background(), "", defaultSessionDeps()); got != filepath.Clean(piDir) {
+		t.Fatalf("resolveWorkspaceRoot = %q, want %q", got, filepath.Clean(piDir))
+	}
 }
