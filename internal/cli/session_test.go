@@ -89,26 +89,26 @@ func TestResolveSessionPriorityChain(t *testing.T) {
 		}
 	})
 
-	t.Run("PI_SESSION_ID wins over CLAUDE_CODE_SESSION_ID, GROK, and socket", func(t *testing.T) {
+	t.Run("CLAUDE_CODE_SESSION_ID wins over PI_SESSION_ID, GROK, and socket", func(t *testing.T) {
 		clearEnv(t)
+		t.Setenv("CLAUDE_CODE_SESSION_ID", "env-claude")
 		t.Setenv(delivery.PiSessionEnv, "env-pi")
-		t.Setenv("CLAUDE_CODE_SESSION_ID", "env-claude")
-		t.Setenv("GROK_SESSION_ID", "env-grok")
-		t.Setenv(delivery.CursorAgentSocketEnv, sock)
-
-		if got := resolveSession(ctx, "", ws, 0); got != "env-pi" {
-			t.Fatalf("resolveSession = %q, want env-pi", got)
-		}
-	})
-
-	t.Run("CLAUDE_CODE_SESSION_ID wins over GROK and socket", func(t *testing.T) {
-		clearEnv(t)
-		t.Setenv("CLAUDE_CODE_SESSION_ID", "env-claude")
 		t.Setenv("GROK_SESSION_ID", "env-grok")
 		t.Setenv(delivery.CursorAgentSocketEnv, sock)
 
 		if got := resolveSession(ctx, "", ws, 0); got != "env-claude" {
 			t.Fatalf("resolveSession = %q, want env-claude", got)
+		}
+	})
+
+	t.Run("PI_SESSION_ID wins over GROK and socket", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv(delivery.PiSessionEnv, "env-pi")
+		t.Setenv("GROK_SESSION_ID", "env-grok")
+		t.Setenv(delivery.CursorAgentSocketEnv, sock)
+
+		if got := resolveSession(ctx, "", ws, 0); got != "env-pi" {
+			t.Fatalf("resolveSession = %q, want env-pi", got)
 		}
 	})
 
