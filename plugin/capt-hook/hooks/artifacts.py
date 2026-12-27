@@ -19,6 +19,12 @@ from captain_hook import (
     tests={
         Input(tool="Artifact", tool_input={"file_path": "report.html", "icon": "chart"}): Warn(pattern="cc-present"),
         Input(tool="Artifact", tool_input={"action": "open", "url": "https://claude.ai/artifact/x"}): Warn(),
+        Input(
+            tool="Artifact",
+            tool_input={"file_path": "report.html", "icon": "chart"},
+            env={"CAPT_HOOK_PROVIDER": "pi"},
+        ): Warn(pattern="cc-present"),
+        Input(tool="Read", file="report.html", env={"CAPT_HOOK_PROVIDER": "pi"}): Allow(),
         Input(tool="Read", file="report.html"): Allow(),
     },
 )
