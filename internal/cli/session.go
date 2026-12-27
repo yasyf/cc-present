@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +25,7 @@ type sessionDeps struct {
 	getenv      func(string) string
 	getwd       func() (string, error)
 	readAgentID func(context.Context, string) (string, error)
+	lookupPID   func(int) string
 	gitToplevel func(context.Context, string) string
 }
 
@@ -32,17 +34,11 @@ func defaultSessionDeps() sessionDeps {
 		getenv:      os.Getenv,
 		getwd:       os.Getwd,
 		readAgentID: delivery.ReadCursorAgentID,
+		lookupPID:   lookupRegistrySessionByPID,
 		gitToplevel: gitToplevelDir,
 	}
 }
 
-// resolveSession resolves the active session identifier in priority order:
-//  1. explicit --session flag
-//  2. $CC_PRESENT_SESSION_ID
-//  3. $CLAUDE_CODE_SESSION_ID
-//  4. $GROK_SESSION_ID
-//  5. CURSOR_AGENT_SOCKET GET /v1/meta-data/agent/id (when $CURSOR_AGENT_SOCKET is set)
-//  6. workspace-scoped active board id (when not running under a Claude Code PID)
 func resolveSession(ctx context.Context, flagSession, cwd string, claudePID int) string {
 	return resolveSessionWith(ctx, flagSession, cwd, claudePID, defaultSessionDeps())
 }
@@ -63,8 +59,10 @@ func resolveSessionWith(ctx context.Context, flagSession, cwd string, claudePID 
 			return strings.TrimSpace(id)
 		}
 	}
-	// Preserve Claude Code's PID-based window fallback when inside a Claude Code process.
 	if claudePID > 0 {
+		if id := deps.lookupPID(claudePID); id != "" {
+			return id
+		}
 		return ""
 	}
 	root := resolveWorkspaceRoot(ctx, cwd, deps)
@@ -74,8 +72,43 @@ func resolveSessionWith(ctx context.Context, flagSession, cwd string, claudePID 
 	return workspaceSessionID(root)
 }
 
+func lookupRegistrySessionByPID(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	dir, err := delivery.AgentCoreSessionsDir()
+	if err != nil {
+		return ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var bestID, bestTS string
+	for _, de := range entries {
+		name := de.Name()
+		if de.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		stem := strings.TrimSuffix(name, ".json")
+		entry, ok, err := delivery.LookupSession(dir, stem)
+		if err != nil || !ok || entry.PID != pid || !entry.Alive() {
+			continue
+		}
+		ts := cmp.Or(entry.UpdatedAt, entry.StartedAt)
+		if bestID == "" || ts > bestTS {
+			bestID = entry.ID
+			bestTS = ts
+		}
+	}
+	return bestID
+}
+
 func resolveWorkspaceRoot(ctx context.Context, cwd string, deps sessionDeps) string {
 	dir := strings.TrimSpace(cwd)
+	if dir == "" {
+		dir = strings.TrimSpace(deps.getenv(delivery.PiProjectDirEnv))
+	}
 	if dir == "" {
 		dir = strings.TrimSpace(deps.getenv("CURSOR_PROJECT_DIR"))
 	}
@@ -121,6 +154,9 @@ func resolveScope(cwd string) string {
 	if s := strings.TrimSpace(cwd); s != "" {
 		return s
 	}
+	if s := strings.TrimSpace(os.Getenv(delivery.PiProjectDirEnv)); s != "" {
+		return s
+	}
 	if s := strings.TrimSpace(os.Getenv("CURSOR_PROJECT_DIR")); s != "" {
 		return s
 	}
@@ -131,7 +167,6 @@ func resolveScope(cwd string) string {
 	return d
 }
 
-// sessionOr defaults an empty --session via the full multi-harness resolution chain.
 func sessionOr(ctx context.Context, flagSession, cwd string, claudePID int) string {
 	return resolveSession(ctx, flagSession, cwd, claudePID)
 }
