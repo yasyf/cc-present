@@ -1,6 +1,6 @@
 ---
 name: present
-description: Present options or drafts to the human as a live approval board whose clicks stream back here. Use when the user asks to present something interactively, wants an approval board, says "let me pick", "present this for approval", or "show me the options", or instead of a static HTML page for sign-off.
+description: Use when the user asks to present something interactively, wants an approval board, says "let me pick", "present this for approval" or "show me the options", or instead of a static HTML page for sign-off. Live option/draft board; clicks stream back.
 ---
 
 # /present
