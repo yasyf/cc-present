@@ -136,10 +136,7 @@ function harness(replies: ExecReply[] = []) {
     watches,
     start: (sid: string) => handlers.get("session_start")!({}, ctx(sid)),
     toolResult: (toolName: string, command: string, isError = false) =>
-      handlers.get("tool_result")!(
-        { toolName, input: { command }, isError },
-        undefined,
-      ),
+      handlers.get("tool_result")!({ toolName, input: { command }, isError }, undefined),
     shutdown: () => handlers.get("session_shutdown")!({}, undefined),
     ask: (params: { question: string; options?: string[] }) =>
       tool!.execute("t1", params, undefined, undefined, undefined),
@@ -212,9 +209,7 @@ describe("cc-present pi ask extension", () => {
       ],
     });
     expect(res.details.url).toBe("https://box.ts.net:7432/p/questions--abcd");
-    expect(res.content[0]!.text).toContain(
-      "https://box.ts.net:7432/p/questions--abcd",
-    );
+    expect(res.content[0]!.text).toContain("https://box.ts.net:7432/p/questions--abcd");
   });
 
   test("posts input card when options are omitted or empty and uses loopback URL without tailnet", async () => {
@@ -250,10 +245,7 @@ describe("cc-present pi ask extension", () => {
   test("sets CC_PRESENT_SESSION_ID on session_start and ignores CLAUDE_CODE_SESSION_ID", async () => {
     process.env.CLAUDE_CODE_SESSION_ID = "claude-env-leak";
     delete process.env.CC_PRESENT_SESSION_ID;
-    const h = harness([
-      { out: "url: http://127.0.0.1:7431/p/q\n" },
-      { out: "rev: 1\n" },
-    ]);
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
     h.start("pi-own-id");
     expect(process.env.CC_PRESENT_SESSION_ID).toBe("pi-own-id");
     expect(h.watches).toHaveLength(0);
@@ -266,10 +258,7 @@ describe("cc-present pi ask extension", () => {
   });
 
   test("starts watch lazily only on ask or successful bash cc-present show/start", async () => {
-    const h = harness([
-      { out: "url: http://127.0.0.1:7431/p/q\n" },
-      { out: "rev: 1\n" },
-    ]);
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
     h.start("pi-lazy");
     h.toolResult("bash", "git status");
     h.toolResult("bash", "cc-present status");
@@ -339,9 +328,7 @@ describe("cc-present pi ask extension", () => {
       payload: { last: { type: "cc-answer", card: "rollout", label: "Pause" } },
     });
 
-    expect(
-      h.sent.map((s) => ({ content: s.msg.content, opts: s.opts })),
-    ).toEqual([
+    expect(h.sent.map((s) => ({ content: s.msg.content, opts: s.opts }))).toEqual([
       {
         content: 'Answer to "Deploy?": Canary',
         opts: { deliverAs: "followUp", triggerTurn: true },
@@ -399,10 +386,7 @@ describe("cc-present pi ask extension", () => {
   });
 
   test("wakes model with dismissal when --replace supersedes an open ask", async () => {
-    const h = harness([
-      { out: "url: http://127.0.0.1:7431/p/q\n" },
-      { out: "rev: 1\n" },
-    ]);
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
     h.start("pi-replace");
     await h.ask({ question: "Ship canary?" });
     h.toolResult("bash", "cc-present show --replace page.json");
@@ -410,9 +394,7 @@ describe("cc-present pi ask extension", () => {
     expect(h.watches).toHaveLength(2);
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]!.msg.customType).toBe("ask-answer");
-    expect(h.sent[0]!.msg.content).toBe(
-      'Question dismissed (board closed): "Ship canary?"',
-    );
+    expect(h.sent[0]!.msg.content).toBe('Question dismissed (board closed): "Ship canary?"');
     expect(h.sent[0]!.opts).toEqual({
       deliverAs: "followUp",
       triggerTurn: true,
@@ -423,10 +405,7 @@ describe("cc-present pi ask extension", () => {
   });
 
   test("skips non-JSON and malformed watch lines without crashing", async () => {
-    const h = harness([
-      { out: "url: http://127.0.0.1:7431/p/q\n" },
-      { out: "rev: 1\n" },
-    ]);
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
     h.start("pi-bad");
     const r = await h.ask({ question: "Mode?", options: ["Fast", "Safe"] });
     await h.watches[0]!.emitRaw("not json {");
@@ -445,10 +424,7 @@ describe("cc-present pi ask extension", () => {
   });
 
   test("session_shutdown kills watcher and drops late events", async () => {
-    const h = harness([
-      { out: "url: http://127.0.0.1:7431/p/q\n" },
-      { out: "rev: 1\n" },
-    ]);
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
     h.start("pi-stop");
     await h.ask({ question: "Proceed?" });
     h.shutdown();
@@ -470,9 +446,7 @@ describe("cc-present pi ask extension", () => {
       { err: "daemon refused update", code: 1 },
     ]);
     h.start("pi-err");
-    await expect(h.ask({ question: "Fail?" })).rejects.toThrow(
-      "daemon refused update",
-    );
+    await expect(h.ask({ question: "Fail?" })).rejects.toThrow("daemon refused update");
     expect(h.watches).toHaveLength(0);
   });
 

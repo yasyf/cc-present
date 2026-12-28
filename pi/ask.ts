@@ -37,17 +37,13 @@ function formatEvent(ev: Record<string, any>, open: Map<string, string>) {
     return val ? `Answer to "${q}": ${val}` : `Question dismissed: "${q}"`;
   }
   const last = ev.type === "pack.interaction" ? ev.payload?.last : null;
-  if (last?.type === "cc-answer")
-    return `Answer to "${last.card}": ${last.label}`;
-  if (last?.type === "cc-input")
-    return `Answer to "${last.name}": ${last.value}`;
+  if (last?.type === "cc-answer") return `Answer to "${last.card}": ${last.label}`;
+  if (last?.type === "cc-input") return `Answer to "${last.name}": ${last.value}`;
   if (last?.type === "cc-ask") {
     return `Artifact question${last.about ? ` (${last.about})` : ""}: ${last.text}`;
   }
   if (last?.type === "cc-answers") {
-    const picks = (last.picks ?? [])
-      .map((p: any) => `${p.card}: ${p.label}`)
-      .join(", ");
+    const picks = (last.picks ?? []).map((p: any) => `${p.card}: ${p.label}`).join(", ");
     return `Artifact answers: ${picks}`;
   }
   if (ev.type === "decision.created") {
@@ -58,11 +54,7 @@ function formatEvent(ev: Record<string, any>, open: Map<string, string>) {
   return `${ev.type} on ${id || "board"}`;
 }
 
-export default function (
-  pi: ExtensionAPI,
-  spawnFn: typeof spawn = spawn,
-  execFn = execFileAsync,
-) {
+export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn, execFn = execFileAsync) {
   let watcher: ChildProcess | null = null;
   let closed = false;
   const open = new Map<string, string>();
@@ -86,11 +78,9 @@ export default function (
       watcher = null;
     }
     closed = false;
-    const child = spawnFn(
-      BIN,
-      ["watch", "--session", process.env.CC_PRESENT_SESSION_ID!],
-      { stdio: ["ignore", "pipe", "ignore"] },
-    );
+    const child = spawnFn(BIN, ["watch", "--session", process.env.CC_PRESENT_SESSION_ID!], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
     watcher = child;
     createInterface({ input: child.stdout! }).on("line", (line) => {
       if (!line || watcher !== child) return;
@@ -107,9 +97,7 @@ export default function (
         dismissOpen(ev);
         return;
       }
-      const kind = String(ev.blockId ?? "").startsWith("ask-")
-        ? "ask-answer"
-        : "cc-present";
+      const kind = String(ev.blockId ?? "").startsWith("ask-") ? "ask-answer" : "cc-present";
       send(kind, formatEvent(ev, open), ev);
     });
     child.on("error", () => (watcher = watcher === child ? null : watcher));
@@ -120,8 +108,7 @@ export default function (
     process.env.CC_PRESENT_SESSION_ID = ctx.sessionManager.getSessionId();
   });
   pi.on("tool_result", (e) => {
-    const cmd =
-      e.toolName === "bash" && !e.isError ? String(e.input.command ?? "") : "";
+    const cmd = e.toolName === "bash" && !e.isError ? String(e.input.command ?? "") : "";
     if (/\bcc-present\s+(show|start)\b/.test(cmd)) {
       follow(/\s--(replace|new)\b/.test(cmd));
     }
@@ -136,8 +123,7 @@ export default function (
     label: "Ask",
     description:
       "Ask once for a decision the repo cannot settle; non-blocking, answer arrives as follow-up.",
-    promptSnippet:
-      "Ask once for a real decision you cannot settle from the repo (non-blocking)",
+    promptSnippet: "Ask once for a real decision you cannot settle from the repo (non-blocking)",
     promptGuidelines: [
       "Only ask for a real decision you cannot settle from the repo; otherwise keep working.",
       "Combine related unknowns into one ask call; never ask follow-up or clarifying chains.",
@@ -168,14 +154,9 @@ export default function (
       await up;
       open.set(qid, question);
       follow();
-      const url =
-        stdout.match(/^tailnet: (.+)$/m)?.[1] ??
-        stdout.match(/^url: (.+)$/m)?.[1] ??
-        "";
+      const url = stdout.match(/^tailnet: (.+)$/m)?.[1] ?? stdout.match(/^url: (.+)$/m)?.[1] ?? "";
       return {
-        content: [
-          { type: "text", text: url ? `asked ${id} (${url})` : `asked ${id}` },
-        ],
+        content: [{ type: "text", text: url ? `asked ${id} (${url})` : `asked ${id}` }],
         details: { id, url },
       };
     },
