@@ -1105,7 +1105,7 @@ func TestAPickRecordsThePullRequestItsOptionApproves(t *testing.T) {
 }
 
 const talkDoc = `{"version":1,"title":"Talk","blocks":[
-	{"id":"talk","type":"section","title":"Talk","writers":["yphone"]},
+	{"id":"talk","type":"section","title":"Talk","writers":["phone"]},
 	{"id":"m1","type":"markdown","md":"a reply"}
 ]}`
 
@@ -1127,7 +1127,7 @@ func TestNoteWritersAdmitNamedDevices(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newRestHarnessWith(t, talkDoc, emptyPackLoader(t))
 			h.rs.peerName = func(_ context.Context, ip netip.Addr) string {
-				return map[string]string{"100.64.0.1": "yphone", "100.64.0.9": "steamdeck"}[ip.String()]
+				return map[string]string{"100.64.0.1": "phone", "100.64.0.9": "tablet"}[ip.String()]
 			}
 			req := httptest.NewRequest(http.MethodPost, "/api/interactions", strings.NewReader(fmt.Sprintf(`{"subject":"board--abcd0000","nonce":"n","interaction":{"type":"feedback.created","id":"f1","blockId":%q,"text":"hi"}}`, tt.blockID)))
 			req.Header.Set("Content-Type", "application/json")

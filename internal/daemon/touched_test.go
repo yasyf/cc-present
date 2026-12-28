@@ -97,13 +97,12 @@ func TestABlockTheHumanTouchedStaysUntilTheHoldPassesOrTheRoundIsSubmitted(t *te
 		}
 	})
 
-	t.Run("push refuses to drop or change a touched block, even with an owner re-ask", func(t *testing.T) {
+	t.Run("push refuses to drop or change a touched block", func(t *testing.T) {
 		h, _ := touchedBoard(t)
 		if rev := pushRev(t, h, answeredCardDoc); rev != 2 {
 			t.Fatalf("unchanged push revision = %d, want 2", rev)
 		}
-		reask := Reask{PRs: []string{"8"}, Reason: "the owner asked"}
-		wantHeld(t, handlePush(h.hc(body{Doc: json.RawMessage(editedCardDoc), Reask: reask}), doc.NoPacks, nilDisplay), "changing push", "c1")
+		wantHeld(t, handlePush(h.hc(body{Doc: json.RawMessage(editedCardDoc)}), doc.NoPacks, nilDisplay), "changing push", "c1")
 		dropped := `{"version":1,"title":"Board","blocks":[{"id":"m1","type":"markdown","md":"note"}]}`
 		reply := handlePush(h.hc(body{Doc: json.RawMessage(dropped)}), doc.NoPacks, nilDisplay)
 		wantHeld(t, reply, "dropping push", "c1")

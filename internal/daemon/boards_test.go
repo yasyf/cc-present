@@ -15,18 +15,13 @@ import (
 	"github.com/yasyf/cc-present/internal/doc"
 )
 
-// The owner's board at 12:01Z on Oct 31, when it would not load after a daemon
-// restart: 304 cards of about 30 KB, each carrying a merge group of 25 rows and
-// upserted seven times within the round that answers it, 38 rounds of 8 cards,
-// about 350 answered choices, and 213 answered cards retired while about 70
-// stay live.
 const (
-	ownerBoardCards      = 304
-	ownerBoardRoundSize  = 8
-	ownerBoardPasses     = 7
-	ownerBoardLiveCards  = 72
-	ownerBoardRetired    = 213
-	ownerBoardMergeRows  = 25
+	largeBoardCards      = 304
+	largeBoardRoundSize  = 8
+	largeBoardPasses     = 7
+	largeBoardLiveCards  = 72
+	largeBoardRetired    = 213
+	largeBoardMergeRows  = 25
 	coldLoadLimit        = time.Second
 	firstRenderGzipLimit = 512 << 10
 )
@@ -37,8 +32,8 @@ type fixtureEvent struct {
 	payload string
 }
 
-func ownerBoardCard(id string, pass int) string {
-	rows := make([]doc.PRRow, ownerBoardMergeRows)
+func largeBoardCard(id string, pass int) string {
+	rows := make([]doc.PRRow, largeBoardMergeRows)
 	for i := range rows {
 		rows[i] = doc.PRRow{
 			Number:  40000 + i,
@@ -72,7 +67,7 @@ func ownerBoardCard(id string, pass int) string {
 	}{
 		ID: id, Type: "card", Title: "Decision " + id, Summary: strings.Repeat("summary ", 20),
 		Children: []leaf{
-			{ID: id + "-groups", Type: "pr-groups", Repo: "Forge-AI/monorepo", Groups: []doc.PRGroup{{ID: id + "-g", Title: "Group", Summary: "what the group changes", PRs: rows}}},
+			{ID: id + "-groups", Type: "pr-groups", Repo: "example/repo", Groups: []doc.PRGroup{{ID: id + "-g", Title: "Group", Summary: "what the group changes", PRs: rows}}},
 			{ID: id + "-md", Type: "markdown", Md: strings.Repeat("Context paragraph for the decision on this card. ", 160)},
 			{ID: id + "-page", Type: "display.page", Md: strings.Repeat("page body ", 600)},
 			{ID: id + "-choice", Type: "choice", Prompt: "Pick one", Options: abc},
@@ -82,17 +77,17 @@ func ownerBoardCard(id string, pass int) string {
 	return string(mustJSON(map[string]any{"block": card}))
 }
 
-func ownerBoardEvents() []fixtureEvent {
+func largeBoardEvents() []fixtureEvent {
 	var out []fixtureEvent
 	agent := func(typ, payload string) { out = append(out, fixtureEvent{ccevent.OriginAgent, typ, payload}) }
 	human := func(typ, payload string) { out = append(out, fixtureEvent{ccevent.OriginHuman, typ, payload}) }
 	cardID := func(n int) string { return fmt.Sprintf("card-%03d", n) }
 	retired := 0
-	for first := 0; first < ownerBoardCards; first += ownerBoardRoundSize {
-		for pass := range ownerBoardPasses {
-			for n := first; n < first+ownerBoardRoundSize; n++ {
+	for first := 0; first < largeBoardCards; first += largeBoardRoundSize {
+		for pass := range largeBoardPasses {
+			for n := first; n < first+largeBoardRoundSize; n++ {
 				id := cardID(n)
-				agent(EventBlockUpserted, ownerBoardCard(id, pass))
+				agent(EventBlockUpserted, largeBoardCard(id, pass))
 				if (n+pass)%9 != 0 {
 					human("triage.decided", fmt.Sprintf(`{"blockId":"%s-triage","verdicts":{"i%d":{"verdict":"approved"}}}`, id, 1+(n+pass)%3))
 				}
@@ -105,8 +100,8 @@ func ownerBoardEvents() []fixtureEvent {
 			}
 		}
 		human("submit", `{"revision":1,"viewed":[]}`)
-		for n := first - ownerBoardLiveCards; n < first-ownerBoardLiveCards+ownerBoardRoundSize; n++ {
-			if n >= 0 && retired < ownerBoardRetired {
+		for n := first - largeBoardLiveCards; n < first-largeBoardLiveCards+largeBoardRoundSize; n++ {
+			if n >= 0 && retired < largeBoardRetired {
 				agent("block.removed", fmt.Sprintf(`{"id":%q}`, cardID(n)))
 				retired++
 			}
@@ -115,7 +110,7 @@ func ownerBoardEvents() []fixtureEvent {
 	return out
 }
 
-func seedOwnerBoard(t *testing.T, h *restHarness) (events, payloadBytes int) {
+func seedLargeBoard(t *testing.T, h *restHarness) (events, payloadBytes int) {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := h.cc.DB().BeginTx(ctx, nil)
@@ -126,7 +121,7 @@ func seedOwnerBoard(t *testing.T, h *restHarness) (events, payloadBytes int) {
 	if err := tx.QueryRowContext(ctx, `SELECT MAX(seq) FROM events WHERE subject_id=?`, h.id).Scan(&seq); err != nil {
 		t.Fatalf("max seq: %v", err)
 	}
-	for _, ev := range ownerBoardEvents() {
+	for _, ev := range largeBoardEvents() {
 		seq++
 		payload := injectIdentity(ev.typ, json.RawMessage(ev.payload))
 		payloadBytes += len(payload)
@@ -142,12 +137,9 @@ func seedOwnerBoard(t *testing.T, h *restHarness) (events, payloadBytes int) {
 	return events, payloadBytes
 }
 
-// TestColdLoadAtOwnerBoardSize replays the owner's board as a restarted daemon
-// sees it: the first /api/state reduces the whole log, and must answer within
-// coldLoadLimit with a gzipped first render under firstRenderGzipLimit.
-func TestColdLoadAtOwnerBoardSize(t *testing.T) {
+func TestColdLoadAtLargeBoardSize(t *testing.T) {
 	h := newRestHarnessWith(t, `{"version":1,"title":"T","blocks":[]}`, emptyPackLoader(t))
-	events, payloadBytes := seedOwnerBoard(t, h)
+	events, payloadBytes := seedLargeBoard(t, h)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/state?session=board--abcd0000", nil)
 	req.Header.Set("Accept-Encoding", "gzip")

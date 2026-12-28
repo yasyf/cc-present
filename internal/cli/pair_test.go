@@ -109,12 +109,12 @@ func TestComposePairPayload(t *testing.T) {
 }
 
 func TestComposePairPayloadTailnetLabel(t *testing.T) {
-	p, _, err := composePairPayload("yasyf-forge-studio", 61118, "deadbeef")
+	p, _, err := composePairPayload("workstation", 61118, "deadbeef")
 	if err != nil {
 		t.Fatalf("composePairPayload: %v", err)
 	}
-	if p.URL != "http://yasyf-forge-studio:61118" {
-		t.Fatalf("URL = %q, want http://yasyf-forge-studio:61118", p.URL)
+	if p.URL != "http://workstation:61118" {
+		t.Fatalf("URL = %q, want http://workstation:61118", p.URL)
 	}
 }
 

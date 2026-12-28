@@ -26,7 +26,7 @@ The document is JSON, validated by `push --dry-run` before anything touches the 
 
 Markdown cites become short chips that open GitHub and show the code on hover. The CLI resolves them on `start --doc`, `push`, and `update-block`, against the same root as `code` blocks: `--root`, else the git toplevel.
 
-- Code: `` `go/sand/internal/pool.go:63,86-88` @ bb8b40dfc40 ``. The sha is optional (default `HEAD`) and disappears from the rendered text. A follow-up cite to the same file is `` `:1034` ``.
+- Code: `` `internal/store/pool.go:63,86-88` @ bb8b40dfc40 ``. The sha is optional (default `HEAD`) and disappears from the rendered text. A follow-up cite to the same file is `` `:1034` ``.
 - cc-notes records and commits: a bare id in parentheses, `(7c2ceba)` or `(7c2ceba, e83dc80)`.
 - Plan or doc lines: declare the file in `sources`, then write `(plan 52, 193)`.
 
@@ -130,22 +130,22 @@ An option's row shows its `label` (the pick, ~6 words), its `hint` (the one-line
 
 A fact value written as a sentence turns the grid into a wall of text. An agent wrote this one as a single fact:
 
-> about 733 lines deleted; one claim row and its compare-and-swap added, size not yet estimated; its epoch also orders run progress, so deleting it needs an epoch from SandSQL (about 0.5 day plus a resume test), or a resumed cloud run…
+> about 733 lines deleted; one claim row and its compare-and-swap added, size not yet estimated; its epoch also orders run progress, so deleting it needs an epoch from the store (about 0.5 day plus a resume test), or a resumed cloud run…
 
 The rewrite keeps a short phrase in each fact and moves the caveats to `detail`:
 
 ```json
 {
   "id": "claim-row",
-  "label": "Replace the lock with a SandSQL claim row",
-  "hint": "needs an epoch from SandSQL first",
+  "label": "Replace the lock with a store claim row",
+  "hint": "needs an epoch from the store first",
   "facts": [
     { "label": "code", "value": "~733 lines deleted" },
     { "label": "added", "value": "1 claim row + CAS" },
-    { "label": "prerequisite", "value": "SandSQL epoch, ~0.5 day" }
+    { "label": "prerequisite", "value": "store epoch, ~0.5 day" }
   ],
   "detail": {
-    "md": "The old epoch also orders run progress, so deleting it needs an epoch from SandSQL and a resume test. The claim row's size is not estimated yet."
+    "md": "The old epoch also orders run progress, so deleting it needs an epoch from the store and a resume test. The claim row's size is not estimated yet."
   }
 }
 ```
@@ -185,7 +185,7 @@ A board with any decision unit opens in focus mode by default: one step at a tim
 { "id": "sec-flagged", "type": "section", "title": "Flagged — corrected before approval", "md": "Optional prose under the header." }
 ```
 
-`writers` lists the tailnet device names that may post notes on the section, such as `["yphone", "yasyf-forge"]`. Any other device gets a 403 on a note and still reads and taps the board. `/p/<ref>?thread=<section id>` draws the section's notes, replies and cards as one scrolling thread with a composer; a card's `re` names the note it sits beneath. `href` is the page the artifact belongs to, listed beside it in `GET /api/sessions`.
+`writers` lists the tailnet device names that may post notes on the section, such as `["phone", "workstation"]`. Any other device gets a 403 on a note and still reads and taps the board. `/p/<ref>?thread=<section id>` draws the section's notes, replies and cards as one scrolling thread with a composer; a card's `re` names the note it sits beneath. `href` is the page the artifact belongs to, listed beside it in `GET /api/sessions`.
 
 ### `card` — decision unit (top level only)
 
@@ -616,7 +616,7 @@ A condensed version of `examples/opener-board.json` — sections as tiers, one c
           "id": "cc-factory-was",
           "type": "markdown",
           "struck": true,
-          "md": "A software factory for Claude Code."
+          "md": "A software factory for coding agents."
         },
         {
           "id": "cc-factory-opener",

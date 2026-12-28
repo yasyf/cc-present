@@ -173,7 +173,7 @@ func newSteerCmd(d cmd.Deps) *cobra.Command {
 			})
 		},
 	}
-	c.Flags().StringVar(&session, "session", "", "session id (defaults to $CC_PRESENT_SESSION_ID, $CLAUDE_CODE_SESSION_ID, $GROK_SESSION_ID, $CURSOR_AGENT_SOCKET, or workspace)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (defaults to $CURSOR_PROJECT_DIR, $CLAUDE_PROJECT_DIR, or current directory)")
 	c.Flags().StringVar(&agentID, "agent-id", "", "Cursor Cloud Agent bcId (defaults to GET /v1/meta-data/agent/id on $CURSOR_AGENT_SOCKET)")
 	c.Flags().StringVar(&socket, "socket", "", "Cursor agent metadata Unix socket path (defaults to $CURSOR_AGENT_SOCKET or /run/cursor/api.sock)")

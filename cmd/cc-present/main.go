@@ -1,4 +1,4 @@
-// Command cc-present: Ad-hoc live web artifacts for Claude sessions — approval boards, choices, and rich content whose every click streams back to the agent.
+// Command cc-present: Ad-hoc live web artifacts for coding-agent sessions — approval boards, choices, and rich content whose every click streams back to the agent.
 package main
 
 import (

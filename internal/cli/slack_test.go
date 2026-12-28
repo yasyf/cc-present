@@ -240,7 +240,7 @@ func TestAnAnsweredQuestionIsNotSentAgain(t *testing.T) {
 		`{"id":"name","type":"card","title":"Which name?","children":[{"id":"name-q","type":"input","label":"The name"}]}`
 	after := writtenBoard(t, raw)
 	after.Interactions.Decisions = map[string]state.Decision{"ship-q": {Verdict: "approved"}}
-	after.Interactions.Inputs = map[string]state.InputValue{"name-q": {Text: "Forge"}}
+	after.Interactions.Inputs = map[string]state.InputValue{"name-q": {Text: "Acme"}}
 	picked, _ := writtenQuestions(&sendBoard{}, after, after.Doc.Blocks)
 	if len(picked) != 0 {
 		t.Fatalf("sent %v, want nothing: both were answered on the board", ids(picked))

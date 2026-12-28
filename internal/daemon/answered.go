@@ -23,7 +23,6 @@ type answerGate struct {
 	retired   map[string]bool
 	withdrawn map[string]bool
 	reopen    []string
-	prior     decidedGate
 	touches   touches
 	touching  touching
 }
@@ -32,12 +31,9 @@ func newAnswerGate(ctx context.Context, db *sql.DB, subID string, st *state.Stat
 	return answerGate{ctx: ctx, db: db, subID: subID, st: st, retired: retired, reopen: reopen}
 }
 
-func newAdmitGate(ctx context.Context, db *sql.DB, subID string, st *state.State, retired map[string]bool, reopen []string, reask Reask) (answerGate, error) {
+func newAdmitGate(ctx context.Context, db *sql.DB, subID string, st *state.State, retired map[string]bool, reopen []string) (answerGate, error) {
 	gate := newAnswerGate(ctx, db, subID, st, retired, reopen)
 	var err error
-	if gate.prior, err = newDecidedGate(ctx, db, subID, st, reask); err != nil {
-		return gate, err
-	}
 	gate.touches, err = recentTouches(ctx, db, subID)
 	return gate, err
 }
@@ -61,9 +57,6 @@ func (g answerGate) strip(blocks []doc.Block) ([]doc.Block, []string) {
 
 func (g answerGate) check(b doc.Block) error {
 	if err := g.answered(b); err != nil {
-		return err
-	}
-	if err := g.prior.checkRows(b); err != nil {
 		return err
 	}
 	if loc, ok := doc.Locate(g.st.Doc, b.BlockID()); ok {

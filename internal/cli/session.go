@@ -18,6 +18,7 @@ const (
 	sessionEnvCCPresent  = "CC_PRESENT_SESSION_ID"
 	sessionEnvClaude     = "CLAUDE_CODE_SESSION_ID"
 	sessionEnvGrok       = "GROK_SESSION_ID"
+	sessionFlagUsage     = "session id (defaults to $CC_PRESENT_SESSION_ID, host session env, or workspace)"
 	cursorAgentIDTimeout = 2 * time.Second
 )
 

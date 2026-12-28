@@ -67,7 +67,7 @@ func newShowCmd(d cmd.Deps) *cobra.Command {
 			defer func() { _ = cl.CloseSession() }()
 			scope := mustCwd(cwd)
 			pid := d.ClaudePID()
-			res, err := cl.Start(ctx, sessionOr(ctx, session, scope, pid), scope, pid, ccdaemon.Writer{}, startMode(fresh, replace), namedOther(ctx, session, scope, pid), nil, ccdaemon.Reask{}, "", "", docJSON)
+			res, err := cl.Start(ctx, sessionOr(ctx, session, scope, pid), scope, pid, ccdaemon.Writer{}, startMode(fresh, replace), namedOther(ctx, session, scope, pid), nil, "", "", docJSON)
 			if err != nil {
 				return err
 			}
@@ -75,7 +75,7 @@ func newShowCmd(d cmd.Deps) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	c.Flags().StringVar(&title, "title", "", "artifact title (defaults to the page title for JSON, or the file name)")
 	c.Flags().IntVar(&height, "height", 0, "fixed frame height in pixels for HTML and SVG (default: size to content)")

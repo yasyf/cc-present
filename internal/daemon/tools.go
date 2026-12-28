@@ -112,15 +112,9 @@ func (m *ToolRuntime) target(ctx context.Context, argSession, argCwd string) (se
 
 func toolDefaultLane(ctx context.Context) string {
 	if callCtx, ok := toolserver.CallContextFrom(ctx); ok {
-		if lane := callCtx.Env["CC_PRESENT_LANE"]; lane != "" {
-			return lane
-		}
-		return callCtx.Env["CLAUDE_LONG_RUNNING_LANE"]
+		return callCtx.Env["CC_PRESENT_LANE"]
 	}
-	if lane := os.Getenv("CC_PRESENT_LANE"); lane != "" {
-		return lane
-	}
-	return os.Getenv("CLAUDE_LONG_RUNNING_LANE")
+	return os.Getenv("CC_PRESENT_LANE")
 }
 
 func toolStartMode(fresh, replace bool) StartMode {
@@ -375,7 +369,7 @@ func (m *ToolRuntime) toolStart(ctx context.Context, args json.RawMessage, _ fun
 			return fmt.Sprintf("present_start: %v", err), true
 		}
 	}
-	res, err := cl.Start(ctx, sess, cwd, pid, Writer{Lane: toolDefaultLane(ctx)}, toolStartMode(in.New, in.Replace), named, in.Reopen, Reask{}, "", in.Title, docJSON)
+	res, err := cl.Start(ctx, sess, cwd, pid, Writer{Lane: toolDefaultLane(ctx)}, toolStartMode(in.New, in.Replace), named, in.Reopen, "", in.Title, docJSON)
 	if err != nil {
 		return fmt.Sprintf("present_start: %v", err), true
 	}
@@ -446,7 +440,7 @@ func (m *ToolRuntime) toolPush(ctx context.Context, args json.RawMessage, _ func
 	if err != nil {
 		return fmt.Sprintf("present_push: %v", err), true
 	}
-	res, err := cl.Push(ctx, sess, cwd, pid, Writer{Lane: toolDefaultLane(ctx)}, docJSON, in.Reopen, Reask{}, "", in.Round, in.RoundTitle)
+	res, err := cl.Push(ctx, sess, cwd, pid, Writer{Lane: toolDefaultLane(ctx)}, docJSON, in.Reopen, "", in.Round, in.RoundTitle)
 	if err != nil {
 		return fmt.Sprintf("present_push: %v", err), true
 	}
@@ -523,7 +517,7 @@ func (m *ToolRuntime) toolUpdateBlock(ctx context.Context, args json.RawMessage,
 	if err != nil {
 		return fmt.Sprintf("present_update_block: %v", err), true
 	}
-	res, err := cl.UpsertBlock(ctx, sess, cwd, pid, Writer{Lane: toolDefaultLane(ctx)}, blockJSON, in.Reopen, Reask{}, "", in.After, in.Round, in.RoundTitle)
+	res, err := cl.UpsertBlock(ctx, sess, cwd, pid, Writer{Lane: toolDefaultLane(ctx)}, blockJSON, in.Reopen, "", in.After, in.Round, in.RoundTitle)
 	if err != nil {
 		return fmt.Sprintf("present_update_block: %v", err), true
 	}
