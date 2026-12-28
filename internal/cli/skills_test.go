@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -11,14 +13,15 @@ var skillDescription = regexp.MustCompile(`(?m)^description: (.*)$`)
 
 func TestSkillEntrySizes(t *testing.T) {
 	ceilings := map[string]int{"present": 5176, "author-pack": 4532}
-	paths, err := filepath.Glob(filepath.Join("..", "..", "plugin", "skills", "*", "SKILL.md"))
+	skills := os.DirFS(filepath.Join("..", "..", "plugin", "skills"))
+	entries, err := fs.Glob(skills, "*/SKILL.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range paths {
-		skill := filepath.Base(filepath.Dir(path))
+	for _, entry := range entries {
+		skill := path.Dir(entry)
 		t.Run(skill, func(t *testing.T) {
-			data, err := os.ReadFile(path)
+			data, err := fs.ReadFile(skills, entry)
 			if err != nil {
 				t.Fatal(err)
 			}
