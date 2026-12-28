@@ -127,6 +127,10 @@ jobs:
           bun run typecheck
           bunx vitest run
           bunx vite build
+      - name: Test pi package
+        run: |
+          bunx prettier --check ./pi
+          bun test ./pi
       - name: Build example pack
         run: |
           cd examples/packs/example

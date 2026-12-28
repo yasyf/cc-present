@@ -2,7 +2,11 @@
   "name": "cc-present",
   "private": true,
   "keywords": ["pi-package"],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
   "pi": {
+    "extensions": ["./pi/ask.ts"],
     "skills": ["./plugin/skills"]
   }
 }
