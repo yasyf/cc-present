@@ -1025,12 +1025,12 @@ func TestProofSurvivesEveryDecodeAndMarshal(t *testing.T) {
 }
 
 func TestAThreadSectionAndItsCardsKeepTheirFields(t *testing.T) {
-	d, err := parse(docWith(`{"id":"talk","type":"section","title":"Talk","writers":["yphone"]},{"id":"r1","type":"card","re":"n1","children":[{"id":"r1-md","type":"markdown","md":"hi"}]}`))
+	d, err := parse(docWith(`{"id":"talk","type":"section","title":"Talk","writers":["phone"]},{"id":"r1","type":"card","re":"n1","children":[{"id":"r1-md","type":"markdown","md":"hi"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	section, ok := d.Blocks[0].(*doc.Section)
-	if !ok || !slices.Equal(section.Writers, []string{"yphone"}) {
+	if !ok || !slices.Equal(section.Writers, []string{"phone"}) {
 		t.Fatalf("section = %+v, want writers kept", d.Blocks[0])
 	}
 	card, ok := d.Blocks[1].(*doc.Card)

@@ -428,6 +428,18 @@ func TestSplitReasonRoutesBetweenWithdrawalAndReask(t *testing.T) {
 	}
 }
 
+func TestDefaultLaneFallback(t *testing.T) {
+	t.Setenv("CC_PRESENT_LANE", "")
+	t.Setenv("CLAUDE_LONG_RUNNING_LANE", "drive-lane")
+	if got := defaultLane(); got != "drive-lane" {
+		t.Fatalf("defaultLane fallback = %q, want drive-lane", got)
+	}
+	t.Setenv("CC_PRESENT_LANE", "explicit-lane")
+	if got := defaultLane(); got != "explicit-lane" {
+		t.Fatalf("defaultLane explicit = %q, want explicit-lane", got)
+	}
+}
+
 func mustDoc(t *testing.T, s string) *doc.Doc {
 	t.Helper()
 	var d doc.Doc

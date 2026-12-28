@@ -199,7 +199,7 @@ func newMCPCmd(d cmd.Deps) *cobra.Command {
 			return bridge.Serve(c.Context(), c.InOrStdin(), c.OutOrStdout())
 		},
 	}
-	c.Flags().StringVar(&opts.session, "session", "", "session id (defaults to $CC_PRESENT_SESSION_ID, $PI_SESSION_ID, $CLAUDE_CODE_SESSION_ID, $GROK_SESSION_ID, $CURSOR_AGENT_SOCKET, or workspace)")
+	c.Flags().StringVar(&opts.session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&opts.cwd, "cwd", "", "working directory (defaults to $CURSOR_PROJECT_DIR, $CLAUDE_PROJECT_DIR, or current directory)")
 	c.Flags().BoolVar(&opts.noCloudSteer, "no-cloud-steer", false, "disable automatic CursorCloudSteerSink when running on a Cursor Cloud Agent")
 	c.Flags().StringVar(&opts.cloudSteer.AgentID, "cloud-agent-id", "", "override Cursor Cloud Agent bcId for steer delivery")

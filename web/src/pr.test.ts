@@ -39,7 +39,7 @@ const sampleLive: PRLive = {
     { title: 'Render loop', format: 'mermaid', source: 'graph LR\n  A --> B' },
   ],
   url: 'https://github.com/yasyf/cc-present/pull/47',
-  author: 'yasyf',
+  author: 'octocat',
   state: 'open',
   base: 'main',
   head: 'ccui-pr-card',

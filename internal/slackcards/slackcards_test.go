@@ -321,7 +321,7 @@ func TestALabelPastAButtonReachesSlackWhole(t *testing.T) {
 
 func TestEveryPickDrawsWhatItDoes(t *testing.T) {
 	c := card(t, askCard(`{"id":"o1","label":"Title alone","md":"Nothing changes for [you](https://example.com/a)."},`+
-		`{"id":"o2","label":"Title plus","hint":"Costs a summary","md":"Iris writes more."},`+
+		`{"id":"o2","label":"Title plus","hint":"Costs a summary","md":"Agent writes more."},`+
 		`{"id":"o3","label":"Detail only","detail":{"md":"It waits a week."}},`+
 		`{"id":"o4","label":"Facts","facts":[{"label":"Cost","value":"1 hour"}]}`))
 	q, err := slackcards.Check(c)
@@ -330,7 +330,7 @@ func TestEveryPickDrawsWhatItDoes(t *testing.T) {
 	}
 	want := map[string]string{
 		"Title alone": "Nothing changes for <https://example.com/a|you>.",
-		"Title plus":  "Costs a summary\nIris writes more.",
+		"Title plus":  "Costs a summary\nAgent writes more.",
 		"Detail only": "It waits a week.",
 		"Facts":       "*Cost:* 1 hour",
 	}

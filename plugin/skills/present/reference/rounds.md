@@ -9,7 +9,7 @@ A submit on a board you've touched this round also closes the round: those block
 On submit, drain cc-present outcomes in this session: once the board has a submit it prints only the human interactions since the previous submit, each with its block id and time (--new reads since your previous outcomes call, --all the whole state). Summarize in chat, apply to the task, then start another round or close.
 
 ```bash
-cc-present outcomes --session "$CLAUDE_CODE_SESSION_ID"
+cc-present outcomes --session <id>
 ```
 
 Once the board has a submit, this prints only what the newest submit delivered and anything after it: `{since, through, interactions}`, the human interactions after the submit before it, oldest first. Each row carries its `seq`, `type` (`choice.selected`, `decision.created`, `input.submitted`, `feedback.created`, `pack.interaction`, `annotation.created`, `triage.decided`, `submit`), `blockId`, `at` and `payload`. A choice, input, decision or pack value appears once per block, at its latest write; a `submit` row's `viewed` lists the blocks the human opened. Two more cuts:
@@ -48,4 +48,4 @@ To finish instead:
 cc-present close --summary "All 5 openers approved; two redrafted per feedback."
 ```
 
-`close` is **terminal**: the board greys out, later interactions get a 409, and no event un-closes it. The `present.closed` event streams back to you as the final frame, and `watch` exits on it — a Monitor wrapping `watch` completes on its own, no TaskStop needed. A later `start` in this window creates a fresh artifact.
+`close` is **terminal**: the board greys out, later interactions get a 409, and no event un-closes it. The `present.closed` event streams back to you as the final frame, and `watch` exits on it automatically. A later `start` in this session creates a fresh artifact.

@@ -8,13 +8,13 @@ function pr(patch: Partial<GhPullRequest> = {}): GhPullRequest {
   return {
     number: 28605,
     title: 'release: ship only picked stacks',
-    url: 'https://github.com/Forge-AI/monorepo/pull/28605',
+    url: 'https://github.com/example/repo/pull/28605',
     state: 'OPEN',
     isDraft: false,
     mergedAt: null,
-    author: { login: 'yasyf' },
+    author: { login: 'alice' },
     baseRefName: 'dev',
-    headRefName: 'yasyf/picks-only',
+    headRefName: 'alice/picks-only',
     mergeCommit: null,
     additions: 465,
     deletions: 590,
@@ -23,14 +23,14 @@ function pr(patch: Partial<GhPullRequest> = {}): GhPullRequest {
     labels: { nodes: [{ name: 'externally-merged' }] },
     latestOpinionatedReviews: {
       nodes: [
-        { author: { login: 'poetic-svc' }, state: 'APPROVED' },
+        { author: { login: 'review-bot' }, state: 'APPROVED' },
         { author: null, state: 'CHANGES_REQUESTED' },
       ],
     },
     commits: {
       totalCount: 2,
       nodes: [
-        { commit: { oid: 'aaaaaaaaaa11', message: 'first\n\nbody', author: { name: 'Y M', user: { login: 'yasyf' } } } },
+        { commit: { oid: 'aaaaaaaaaa11', message: 'first\n\nbody', author: { name: 'A B', user: { login: 'alice' } } } },
         { commit: { oid: 'bbbbbbbbbb22', message: '', author: { name: 'Bot', user: null } } },
       ],
     },
@@ -74,11 +74,11 @@ describe('cardFields', () => {
   test('maps an open PR with mixed checks, counted past the first 100 contexts', () => {
     expect(cardFields(pr(), null, FETCHED)).toEqual({
       title: 'release: ship only picked stacks',
-      url: 'https://github.com/Forge-AI/monorepo/pull/28605',
-      author: 'yasyf',
+      url: 'https://github.com/example/repo/pull/28605',
+      author: 'alice',
       state: 'open',
       base: 'dev',
-      head: 'yasyf/picks-only',
+      head: 'alice/picks-only',
       additions: 465,
       deletions: 590,
       changed_files: 61,
@@ -93,7 +93,7 @@ describe('cardFields', () => {
       },
       review_decision: 'approved',
       reviews: [
-        { author: 'poetic-svc', state: 'approved' },
+        { author: 'review-bot', state: 'approved' },
         { author: 'ghost', state: 'changes_requested' },
       ],
       labels: ['externally-merged'],
@@ -156,7 +156,7 @@ describe('landed detection', () => {
 test('commitsFields keeps order and falls back to the author name', () => {
   expect(commitsFields(pr(), FETCHED)).toEqual({
     commits: [
-      { sha: 'aaaaaaaaaa11', subject: 'first', author: 'yasyf' },
+      { sha: 'aaaaaaaaaa11', subject: 'first', author: 'alice' },
       { sha: 'bbbbbbbbbb22', subject: '(no message)', author: 'Bot' },
     ],
     total: 2,

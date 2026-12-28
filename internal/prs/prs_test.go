@@ -14,7 +14,7 @@ import (
 
 const openPR = `{"data":{"repository":{"pullRequest":{
   "title":"Add the pr block","url":"https://github.com/o/r/pull/7","state":"OPEN","isDraft":false,"mergedAt":null,
-  "author":{"login":"yasyf"},"baseRefName":"main","headRefName":"pr-block","headRefOid":"h1","mergeCommit":null,
+  "author":{"login":"octocat"},"baseRefName":"main","headRefName":"pr-block","headRefOid":"h1","mergeCommit":null,
   "additions":12,"deletions":3,"changedFiles":3,"reviewDecision":"CHANGES_REQUESTED",
   "labels":{"nodes":[{"name":"web"}]},
   "latestOpinionatedReviews":{"nodes":[{"author":{"login":"rev"},"state":"CHANGES_REQUESTED"},{"author":null,"state":"APPROVED"}]},
@@ -27,7 +27,7 @@ const openPR = `{"data":{"repository":{"pullRequest":{
 
 const closedPR = `{"data":{"repository":{"pullRequest":{
   "title":"Queued","url":"https://github.com/o/r/pull/9","state":"CLOSED","isDraft":false,"mergedAt":null,
-  "author":{"login":"yasyf"},"baseRefName":"dev","headRefName":"q","mergeCommit":null,
+  "author":{"login":"octocat"},"baseRefName":"dev","headRefName":"q","mergeCommit":null,
   "additions":1,"deletions":1,"changedFiles":1,"reviewDecision":null,
   "labels":{"nodes":[]},"latestOpinionatedReviews":{"nodes":[]},
   "commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}
@@ -68,7 +68,7 @@ func TestFetchOpenPR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pr.State != "open" || pr.Title != "Add the pr block" || pr.Author != "yasyf" || pr.Base != "main" || pr.Head != "pr-block" {
+	if pr.State != "open" || pr.Title != "Add the pr block" || pr.Author != "octocat" || pr.Base != "main" || pr.Head != "pr-block" {
 		t.Fatalf("header = %+v", pr)
 	}
 	want := prs.Checks{State: "failure", Total: 9, Passed: 4, Failed: 2, Pending: 1, Skipped: 2, Failing: []string{"web", "ci/legacy"}}

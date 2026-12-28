@@ -7,7 +7,7 @@ description: Author a block pack, custom block types as React components declare
 
 You are authoring a block pack: custom block types the cc-present SPA loads at runtime. A pack is one directory: a TOML manifest (`cc-present.toml`), a JSON Schema per block, and one ES-module bundle of React components built from source. Each block gets a dotted wire type, `<pack>.<name>`, that composes on a board like any built-in. Author a pack when the built-in blocks can't render what a board needs. *Using* installed packs on a board is the `present` skill's job (its `reference/blocks.md` § Pack blocks); don't re-teach composition here.
 
-Invoke it as bare `cc-present`; Claude Code (≥ 2.1.91) puts the plugin's `bin/` on the Bash tool PATH. If the command isn't found or resolves to a stale version, use the absolute path `"${CLAUDE_PLUGIN_ROOT}/bin/cc-present"` (see the present skill's `reference/troubleshooting.md`), which resolves and caches the version-exact binary via binrun on its first call. Building from source needs `bun` wherever the pack is discovered, on PATH or in the mise shims (`reference/manifest.md` § Building from source).
+Invoke it as bare `cc-present` on `PATH` (see the present skill's `reference/troubleshooting.md` if the command isn't found or resolves to a stale version). Building from source needs `bun` wherever the pack is discovered, on PATH or in the mise shims (`reference/manifest.md` § Building from source).
 
 ## Hard rules
 

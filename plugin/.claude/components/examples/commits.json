@@ -7,7 +7,7 @@
     {
       "sha": "d951809d330ae9d3e59526fe047cfd432d994d31",
       "subject": "deps: cc-interact v0.35.1 — build the daemon client identity once per process",
-      "author": "yasyf"
+      "author": "octocat"
     }
   ],
   "total": 1,

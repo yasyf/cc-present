@@ -11,16 +11,16 @@ import (
 
 func TestRenderTrust(t *testing.T) {
 	mesh := meshtrust.Mesh{
-		Self: "yasyf@yasyf-home.tail71af5d.ts.net",
+		Self: "alice@home.example.ts.net",
 		Hosts: []meshtrust.HostTrust{
-			{Target: "yasyf@yasyf.tail71af5d.ts.net", Addrs: []netip.Addr{
-				netip.MustParseAddr("100.114.101.73"),
-				netip.MustParseAddr("fd7a:115c:a1e0::d101:654a"),
+			{Target: "alice@peer.example.ts.net", Addrs: []netip.Addr{
+				netip.MustParseAddr("100.64.0.1"),
+				netip.MustParseAddr("fd7a:115c:a1e0::1"),
 			}},
-			{Target: "yasyf@nas-local"},
+			{Target: "alice@nas"},
 		},
 		Devices: []meshtrust.HostTrust{
-			{Target: "yphone.tail71af5d.ts.net", Addrs: []netip.Addr{netip.MustParseAddr("100.85.236.83")}},
+			{Target: "phone.example.ts.net", Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.2")}},
 		},
 	}
 	tests := []struct {
@@ -33,23 +33,23 @@ func TestRenderTrust(t *testing.T) {
 		{
 			"live listeners",
 			mesh,
-			ccd.HTTPInfo{Port: 52668, ExtraAddrs: []string{"100.88.252.58:52668"}},
+			ccd.HTTPInfo{Port: 52668, ExtraAddrs: []string{"100.64.0.3:52668"}},
 			true,
 			[]string{
 				"synckit mesh: /tmp/state.json",
-				"self: yasyf@yasyf-home.tail71af5d.ts.net",
-				"  yasyf@yasyf.tail71af5d.ts.net → 100.114.101.73, fd7a:115c:a1e0::d101:654a",
-				"  yasyf@nas-local → no tailnet IPs — not network-trusted",
-				"trusted owner devices (same tailnet user):\n  yphone.tail71af5d.ts.net → 100.85.236.83",
-				"tailnet listeners: 100.88.252.58:52668",
+				"self: alice@home.example.ts.net",
+				"  alice@peer.example.ts.net → 100.64.0.1, fd7a:115c:a1e0::1",
+				"  alice@nas → no tailnet IPs — not network-trusted",
+				"trusted owner devices (same tailnet user):\n  phone.example.ts.net → 100.64.0.2",
+				"tailnet listeners: 100.64.0.3:52668",
 			},
 		},
 		{
 			"daemon down with last-known listeners",
 			mesh,
-			ccd.HTTPInfo{Port: 52668, ExtraAddrs: []string{"100.88.252.58:52668"}},
+			ccd.HTTPInfo{Port: 52668, ExtraAddrs: []string{"100.64.0.3:52668"}},
 			false,
-			[]string{"tailnet listeners (last known; daemon not running): 100.88.252.58:52668"},
+			[]string{"tailnet listeners (last known; daemon not running): 100.64.0.3:52668"},
 		},
 		{
 			"wildcard bind covers the tailnet",
@@ -60,7 +60,7 @@ func TestRenderTrust(t *testing.T) {
 		},
 		{
 			"live with none published",
-			meshtrust.Mesh{Self: "yasyf@solo"},
+			meshtrust.Mesh{Self: "alice@solo"},
 			ccd.HTTPInfo{},
 			true,
 			[]string{
@@ -71,7 +71,7 @@ func TestRenderTrust(t *testing.T) {
 		},
 		{
 			"daemon down with no handshake",
-			meshtrust.Mesh{Self: "yasyf@solo"},
+			meshtrust.Mesh{Self: "alice@solo"},
 			ccd.HTTPInfo{},
 			false,
 			[]string{"tailnet listeners: daemon not running"},

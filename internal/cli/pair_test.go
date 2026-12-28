@@ -109,12 +109,12 @@ func TestComposePairPayload(t *testing.T) {
 }
 
 func TestComposePairPayloadTailnetLabel(t *testing.T) {
-	p, _, err := composePairPayload("yasyf-forge-studio", 61118, "deadbeef")
+	p, _, err := composePairPayload("workstation", 61118, "deadbeef")
 	if err != nil {
 		t.Fatalf("composePairPayload: %v", err)
 	}
-	if p.URL != "http://yasyf-forge-studio:61118" {
-		t.Fatalf("URL = %q, want http://yasyf-forge-studio:61118", p.URL)
+	if p.URL != "http://workstation:61118" {
+		t.Fatalf("URL = %q, want http://workstation:61118", p.URL)
 	}
 }
 
@@ -165,8 +165,8 @@ func tempPaths(t *testing.T) paths.Paths {
 }
 
 func TestEnsureDaemonOnATailnet(t *testing.T) {
-	const onPrimary = `{"port":61118,"bind":"127.0.0.1","extra_addrs":["100.113.56.52:61118","[fd7a:115c:a1e0::1]:61118"]}`
-	const apart = `{"port":61118,"bind":"127.0.0.1","extra_addrs":["100.113.56.52:52668"]}`
+	const onPrimary = `{"port":61118,"bind":"127.0.0.1","extra_addrs":["198.51.100.1:61118","[2001:db8::1]:61118"]}`
+	const apart = `{"port":61118,"bind":"127.0.0.1","extra_addrs":["198.51.100.1:52668"]}`
 	const none = `{"port":61118,"bind":"127.0.0.1"}`
 	tests := []struct {
 		name         string

@@ -1091,7 +1091,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Tailnet URLs without a certificate now print the machine's bare MagicDNS
-  label (`http://yasyf-home:52668/…`) instead of raw tailnet IPs, one URL per
+  label (`http://workstation:52668/…`) instead of raw tailnet IPs, one URL per
   distinct leg port. The bare label sits outside the `ts.net` HSTS preload, so
   browsers open it over plain http, and synckit v0.23.0 trusts it as an origin
   alongside the full name. Raw-IP URLs remain only when tailscale reports no

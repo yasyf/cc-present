@@ -834,7 +834,7 @@ tailnet and no extra legs are bound.
 `start` and `push` results carry the composed display URLs for the live legs
 (`tailnetUrls`): `https://` on the daemon's MagicDNS name when tailscale
 publishes one and the daemon holds a certificate for it, else `http://` on the
-bare machine label (the MagicDNS name's first label, e.g. `yasyf-home`) — each
+bare machine label (the MagicDNS name's first label, e.g. `workstation`) — each
 collapsed to a single URL on the canonical leg port: a leg on a live self
 address wins, then the leg matching the primary HTTP port, then the lowest
 port. Scattered legs (a bind hint taken on one interface only) therefore never

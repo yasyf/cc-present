@@ -253,6 +253,6 @@ func verdictClient(c *cobra.Command, d cmd.Deps, session string) (*ccdaemon.Clie
 }
 
 func verdictFlags(c *cobra.Command, session, cwd *string) {
-	c.Flags().StringVar(session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 }

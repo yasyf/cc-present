@@ -210,7 +210,7 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	c.Flags().StringVar(&title, "title", "", "artifact title used for the URL slug when no --doc is given")
 	c.Flags().BoolVar(&fresh, "new", false, "start a fresh artifact; refuses while this session has an open one")
@@ -225,10 +225,8 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 
 const reopenUsage = "block id to ask again although the human already answered it (repeatable)"
 
-// writerFlags names the lane making a board write, the board rev the read it
-// was built from printed, and whether it takes over another lane's cards.
 func writerFlags(c *cobra.Command, w *ccdaemon.Writer) {
-	c.Flags().StringVar(&w.Lane, "lane", defaultLane(), "lane making this write (defaults to $CC_PRESENT_LANE, then $CLAUDE_LONG_RUNNING_LANE); the first lane to write a card owns it, and another lane's write to it is refused")
+	c.Flags().StringVar(&w.Lane, "lane", defaultLane(), "lane making this write (defaults to $CC_PRESENT_LANE or host lane env); the first lane to write a card owns it, and another lane's write to it is refused")
 	c.Flags().Int64Var(&w.Rev, "rev", 0, "board rev printed by the read this write was built from (outcomes, block show, or an earlier write); refused when a block it changes was written after that rev")
 	c.Flags().BoolVar(&w.TakeOver, "take-over", false, "as the successor of the lane that owns the cards this write changes, take them over; needs --lane")
 }
@@ -379,7 +377,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "validate the document only; print every violation and exit non-zero")
 	c.Flags().StringSliceVar(&reopen, "reopen", nil, reopenUsage)
@@ -496,7 +494,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	c.Flags().StringVar(&after, "after", "", "insert a new block after a top-level block, or into a card after a child (unknown ids error)")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "validate the single block only; print every violation and exit non-zero")
@@ -539,7 +537,7 @@ func newRemoveBlockCmd(d cmd.Deps) *cobra.Command {
 	c.Flags().StringVar(&ownerOrder, "owner-order", "", "the human's message ordering this block off the board; passes the hold on a block he just touched, though never while his page reports him working on it, and only his explicit order may use it")
 	c.Flags().StringVar(&reason, "reason", "", "why the block leaves the board; a card synced with Slack shows it as \"Withdrawn: <reason>\" in place of its buttons")
 	c.Flags().StringVar(&replacedBy, "replaced-by", "", "the https permalink of the Slack message that replaces this card; its Slack card then says \"Replaced: <reason>\" and links that message")
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	writerFlags(c, &w)
 	return c
@@ -573,7 +571,7 @@ func newMoveBlockCmd(d cmd.Deps) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&after, "after", "", "the top-level block it moves right after; without it, it moves to the top")
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	writerFlags(c, &w)
 	return c
@@ -622,7 +620,7 @@ func newReplyCmd(d cmd.Deps) *cobra.Command {
 	c.Flags().StringVar(&block, "block", "", "block id to reply under")
 	c.Flags().StringVar(&re, "re", "", "feedback id (from the feedback.created event) this reply answers; the board threads the reply under that note (default: the newest unanswered note on the block)")
 	c.Flags().StringVar(&bodyMd, "body", "", "reply markdown")
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	return c
 }
@@ -655,7 +653,7 @@ func newRoundCmd(d cmd.Deps) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&title, "title", "", "title for the round (optional)")
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	return c
 }
@@ -690,7 +688,7 @@ func newRevisingCmd(d cmd.Deps) *cobra.Command {
 	}
 	c.Flags().StringVar(&note, "note", "", "note shown with the revising announcement")
 	c.Flags().BoolVar(&clearFlag, "clear", false, "abandon the announcement — sends the empty set with no note (same as a bare call with no ids)")
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	return c
 }
@@ -765,7 +763,7 @@ func newOutcomesCmd(d cmd.Deps) *cobra.Command {
 	c.Flags().BoolVar(&all, "all", false, "print the whole reduced state, as before the first submit")
 	c.Flags().BoolVar(&noDoc, "no-doc", false, "omit the reduced document and cut closed rounds to their block ids, printing only the human interactions, the rounds, and under removed every answered block no longer on the board")
 	c.Flags().StringVar(&block, "block", "", "filter the whole state to one block id ever on the board, removed or superseded ones included, adding onBoard and its answers with round and time (a card id keeps its children's entries; a child id filters to its own; the doc keeps the enclosing card as last shown)")
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	c.MarkFlagsMutuallyExclusive("since", "new", "all", "block")
 	return c
@@ -811,7 +809,7 @@ func newCloseCmd(d cmd.Deps) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&summary, "summary", "", "closing summary recorded on the present.closed event")
-	c.Flags().StringVar(&session, "session", "", "Claude session id (defaults to $CLAUDE_CODE_SESSION_ID)")
+	c.Flags().StringVar(&session, "session", "", sessionFlagUsage)
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	return c
 }
