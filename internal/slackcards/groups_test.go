@@ -72,7 +72,7 @@ func TestGroupCardAsksOnlyRowsWhoseVerdictDoesNotStand(t *testing.T) {
 			}
 			for _, d := range tt.verdicts {
 				if tt.wantBody != "" && (strings.Contains(sc.Body, d.Head) || strings.Contains(sc.Body, tt.row.Head[:7])) {
-					t.Fatalf("an answered row shows a commit, which the owner ruled out on Nov 6:\n%s", sc.Body)
+					t.Fatalf("an answered row must not show a commit:\n%s", sc.Body)
 				}
 			}
 			if sc.Group != "pg:login" {
