@@ -12,7 +12,7 @@ struct PRLiveTests {
           "number": 148,
           "title": "fix: a pr-groups tap for a head since redrawn is recorded",
           "url": "https://github.com/yasyf/cc-present/pull/148",
-          "author": "yasyf",
+          "author": "octocat",
           "state": "merged",
           "base": "main",
           "head": "pr-groups-redrawn",
