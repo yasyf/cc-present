@@ -4,6 +4,10 @@ Part of the `present` skill. `reference/…` paths are relative to the skill dir
 
 ## 3. Wire up event delivery — then keep working
 
+When `channel` is `active`, events stream automatically — do not start `watch`. Otherwise, follow `cc-present watch --session <id>` bare (no pipe, no `2>&1`, `--session` required) through your host's watcher or follow extension.
+
+With cc-slack, act on the `slack.action` capture, not the board's `choice.selected`, and never post a question card with `slack_dm_status` or `cc-slack dm-status`.
+
 Route by the `channel:` line from step 2:
 
 - **`active`** — this session's channel is proven and streaming. Do **not** run a background `watch` (you'd receive every event twice). Events arrive as `<channel source="plugin:cc-present:channel">` tags carrying the event JSON.

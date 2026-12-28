@@ -17,8 +17,8 @@ There is **no edit gate**. An open artifact never blocks your tools: keep execut
 - Write the document JSON to a file in your **session scratchpad** and pass the path — never inline the JSON in a shell argument or heredoc.
 - **Show the URL to the user verbatim**; hand them the `tailnet:` URL when they are on another machine. Never `tailscale serve` or proxy it.
 - Pass `--session <id>` explicitly when your host does not set `$CC_PRESENT_SESSION_ID` or a recognized session env var. For living artifacts started with `cc-present show <file.json>`, update in place with `update-block` (or re-running `show` on the same `.json` file) to keep the URL; `--replace` closes the open artifact and starts a fresh one.
-- Event delivery: when `channel` is `active`, events stream automatically — do not start `watch`. Otherwise, follow `cc-present watch --session <id>` bare (no pipe, no `2>&1`, `--session` required) through your host's watcher or follow extension.
-- With cc-slack, act on the `slack.action` capture, not the board's `choice.selected`, and never post a question card with `slack_dm_status` or `cc-slack dm-status`.
+- Event delivery: when `channel` is `active`, do not start `watch`; otherwise follow it per `reference/events.md`.
+- With cc-slack, act on the `slack.action` capture, not `choice.selected` (`reference/events.md`).
 - A block absent from `viewed` was never opened: ask in chat before you build on your default.
 - Changing the *question itself* mints a new block id; never swap it under an existing id.
 - `close` is **terminal**.
