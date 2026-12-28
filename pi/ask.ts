@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+const BIN = "cc-present";
 const execFileAsync = promisify(execFile);
 
 const AskParams = {
@@ -28,10 +29,7 @@ function formatEvent(ev: Record<string, any>, open: Map<string, string>) {
     const raw =
       ev.type === "input.submitted"
         ? [ev.text]
-        : [
-            ...(ev.picked?.length ? ev.picked : (ev.optionIds ?? [])),
-            ev.other,
-          ];
+        : [...(ev.picked?.length ? ev.picked : (ev.optionIds ?? [])), ev.other];
     const val = raw
       .map((s) => String(s ?? "").trim())
       .filter(Boolean)
@@ -89,7 +87,7 @@ export default function (
     }
     closed = false;
     const child = spawnFn(
-      "cc-present",
+      BIN,
       ["watch", "--session", process.env.CC_PRESENT_SESSION_ID!],
       { stdio: ["ignore", "pipe", "ignore"] },
     );
@@ -164,17 +162,8 @@ export default function (
         mirror: false,
         children: [block],
       };
-      const { stdout } = await execFn("cc-present", [
-        "start",
-        "--title",
-        "Questions",
-      ]);
-      const up = execFn("cc-present", [
-        "update-block",
-        "-",
-        "--round",
-        "current",
-      ]);
+      const { stdout } = await execFn(BIN, ["start", "--title", "Questions"]);
+      const up = execFn(BIN, ["update-block", "-", "--round", "current"]);
       up.child.stdin!.end(JSON.stringify(card));
       await up;
       open.set(qid, question);
