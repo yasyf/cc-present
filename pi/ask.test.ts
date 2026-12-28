@@ -353,6 +353,21 @@ describe("cc-present pi ask extension", () => {
     expect(h.watches).toHaveLength(2);
   });
 
+  test("wakes model with dismissal when --replace supersedes an open ask", async () => {
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
+    await h.ask("pi-replace", { question: "Ship canary?" });
+    h.toolResult("pi-replace", "bash", "cc-present show --replace page.json");
+    expect(h.watches[0]!.killed).toBe(true);
+    expect(h.watches).toHaveLength(2);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]!.msg.customType).toBe("ask-answer");
+    expect(h.sent[0]!.msg.content).toBe('Question dismissed (board closed): "Ship canary?"');
+    expect(h.sent[0]!.opts).toEqual({ deliverAs: "followUp", triggerTurn: true });
+    await h.watches[0]!.emitLine({ schemaVersion: 1, type: "present.closed" });
+    await h.watches[0]!.close(0);
+    expect(h.sent).toHaveLength(1);
+  });
+
   test("skips non-JSON and malformed watch lines without crashing", async () => {
     const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
     const r = await h.ask("pi-bad", { question: "Mode?", options: ["Fast", "Safe"] });

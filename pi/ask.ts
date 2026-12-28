@@ -73,14 +73,20 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn) {
       { customType, content, display: true, details },
       { deliverAs: "followUp", triggerTurn: true },
     );
+  const dismissOpen = (details: unknown) => {
+    for (const id of open) {
+      send("ask-answer", `Question dismissed (board closed): "${asks.get(id)}"`, details);
+    }
+    open.clear();
+  };
 
   const follow = (sid: string, replace = false) => {
     if (!alive) return;
+    if (replace) dismissOpen({ type: "present.closed" });
     if (watcher) {
       if (!replace && !closed) return;
       watcher.kill();
       watcher = null;
-      if (replace) open.clear();
     }
     closed = false;
     const child = spawnFn("cc-present", ["watch", "--session", sid], {
@@ -99,10 +105,7 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn) {
       if (ev.type === "channel.changed") return;
       if (ev.type === "present.closed") {
         closed = true;
-        for (const id of open) {
-          send("ask-answer", `Question dismissed (board closed): "${asks.get(id)}"`, ev);
-        }
-        open.clear();
+        dismissOpen(ev);
         return;
       }
       const kind = asks.has(String(ev.blockId ?? "")) ? "ask-answer" : "cc-present";
