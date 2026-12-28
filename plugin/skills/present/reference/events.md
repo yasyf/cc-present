@@ -19,6 +19,12 @@ If a `<channel source="plugin:cc-present:channel">` tag arrives while the Monito
 
 Either way: **do not block waiting.** Tell the user you're watching and continue the underlying task.
 
+### Channel delivery notes
+
+This MCP server is the cc-present channel: a live web artifact whose every human click streams back to you. Activity reaches you as <channel source="plugin:cc-present:channel" type="..."> tags whose inner JSON has a "type" field naming the event; the tag's payload is the event and is authoritative. The channel never speaks unsolicited: outside a cc-present run it is silent, and silence needs nothing from you.
+
+A channel.changed tag marks a connection-presence change, and a present.closed tag echoes the artifact's own close once you end it; both are lifecycle signals that carry no task and need no reply. Informational interactions — choice.selected, input.submitted, a decision.created that approves without a note — cost you one ledger line; submit collects their substance. Actionable interactions — feedback.created, a rejecting or change-asking decision.created, a pack.interaction whose pack demands a response — handle routine replies and single-block redrafts inline by default, or optionally delegate bursts to cc-present:present-triage and parallel heavy redrafts to background writers per the cc-present skill. Mid-review, a push or update-block that adds a new top-level block must declare round intent: --round current extends the review in progress, --round new advances the round — blocks not re-upserted freeze read-only. Your own mid-round authoring needs no agent lifecycle action at all.
+
 ## 4. Route each event
 
 Each event (Monitor line or channel tag) is the event's JSON payload, self-describing via its embedded `type` field — route on that (full schema: `reference/event-schema.md`):

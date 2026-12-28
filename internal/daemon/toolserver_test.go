@@ -177,6 +177,9 @@ func TestToolServerStartTwoCWDs(t *testing.T) {
 	if listResp.Type != "tools.list.ok" || listResp.Namespace.Name != appName {
 		t.Fatalf("unexpected tools.list response: %+v", listResp)
 	}
+	if n := len(listResp.Namespace.Instructions); n == 0 || n > 600 {
+		t.Fatalf("tool server instructions = %d UTF-8 bytes, want 1..600", n)
+	}
 
 	gotNames := make([]string, 0, len(listResp.Tools))
 	for _, td := range listResp.Tools {
