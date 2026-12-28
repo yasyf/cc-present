@@ -59,7 +59,7 @@ Install cc-present as a [pi](https://pi.dev) package:
 pi install git:github.com/yasyf/cc-present
 ```
 
-The package ships the `present` skill and the `./pi/ask.ts` extension. The extension registers a non-blocking `ask` tool backed by board-only cards (`mirror: false`) using pi's own session id, and runs one shared `cc-present watch` follow that delivers both `ask` answers and taps on living artifacts published with `cc-present show` into the session as follow-up messages.
+The package ships the `present` skill and the `./pi/ask.ts` extension. The extension sets `CC_PRESENT_SESSION_ID` to pi's session id, registers a non-blocking `ask` tool backed by board-only cards (`mirror: false`), and starts one shared `cc-present watch` follow on the first `ask` or `cc-present show`/`start` call to deliver both `ask` answers and taps on living artifacts into the session as follow-up messages.
 
 To pick cc-present's `ask` over [pi-harness](https://github.com/yasyf/pi-harness)'s `ask` for a repository whose personal settings already load `pi-harness`, exclude `pi-harness`'s extension with a project package filter in `.pi/settings.json`:
 

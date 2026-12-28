@@ -13,6 +13,7 @@ type FakeWatch = {
   stdout: PassThrough;
   child: ChildProcess;
   emitLine(ev: unknown): Promise<void>;
+  emitRaw(line: string): Promise<void>;
   close(code?: number): Promise<void>;
   fail(err: Error): Promise<void>;
 };
@@ -30,6 +31,9 @@ function harness(replies: ExecReply[] = []) {
   const watches: FakeWatch[] = [];
   let tool: {
     name: string;
+    description: string;
+    promptSnippet: string;
+    promptGuidelines: string[];
     parameters: Record<string, unknown>;
     execute: (
       id: string,
@@ -67,6 +71,10 @@ function harness(replies: ExecReply[] = []) {
         child,
         async emitLine(ev) {
           stdout.write(`${JSON.stringify(ev)}\n`);
+          await flush();
+        },
+        async emitRaw(line) {
+          stdout.write(`${line}\n`);
           await flush();
         },
         async close(code = 0) {
@@ -114,6 +122,8 @@ function harness(replies: ExecReply[] = []) {
     execs,
     watches,
     start: (sid: string) => handlers.get("session_start")!({}, ctx(sid)),
+    toolResult: (sid: string, toolName: string, command: string, isError = false) =>
+      handlers.get("tool_result")!({ toolName, input: { command }, isError }, ctx(sid)),
     shutdown: () => handlers.get("session_shutdown")!({}, ctx("")),
     ask: (sid: string, params: { question: string; options?: string[] }) =>
       tool!.execute("t1", params, undefined, undefined, ctx(sid)),
@@ -121,7 +131,35 @@ function harness(replies: ExecReply[] = []) {
 }
 
 describe("cc-present pi ask extension", () => {
-  test("posts choice card with mirror:false, --round current, and prefers tailnet URL", async () => {
+  test("matches pi-harness ask schema and guidelines", () => {
+    const h = harness();
+    expect(h.tool.parameters).toEqual({
+      type: "object",
+      properties: {
+        question: { type: "string", description: "The question to ask the user" },
+        options: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          description: "Choices for the user; omit for free-text input",
+        },
+      },
+      required: ["question"],
+      additionalProperties: false,
+    });
+    expect(h.tool.description).toBe(
+      "Ask once for a decision the repo cannot settle; non-blocking, answer arrives as follow-up.",
+    );
+    expect(h.tool.promptSnippet).toBe(
+      "Ask once for a real decision you cannot settle from the repo (non-blocking)",
+    );
+    expect(h.tool.promptGuidelines).toEqual([
+      "Only ask for a real decision you cannot settle from the repo; otherwise keep working.",
+      "Combine related unknowns into one ask call; never ask follow-up or clarifying chains.",
+      "After calling ask, continue independent work or end your turn to wait for the answer.",
+    ]);
+  });
+
+  test("posts choice card with mirror:false and prefers tailnet URL", async () => {
     const h = harness([
       {
         out: [
@@ -137,18 +175,6 @@ describe("cc-present pi ask extension", () => {
       question: "Retry policy?",
       options: ["Full jitter", "Decorrelated"],
     });
-    expect(h.execs[0]).toEqual({
-      args: ["start", "--session", "pi-sess-1", "--title", "Questions"],
-      input: "",
-    });
-    expect(h.execs[1]!.args).toEqual([
-      "update-block",
-      "-",
-      "--session",
-      "pi-sess-1",
-      "--round",
-      "current",
-    ]);
     const card = JSON.parse(h.execs[1]!.input);
     expect(card).toMatchObject({
       type: "card",
@@ -194,74 +220,159 @@ describe("cc-present pi ask extension", () => {
     expect(r2.details.url).toBe("http://127.0.0.1:7431/p/questions--ef01");
   });
 
-  test("derives session id from pi session, ignoring CLAUDE_CODE_SESSION_ID", async () => {
-    const prev = process.env.CLAUDE_CODE_SESSION_ID;
+  test("sets CC_PRESENT_SESSION_ID on session_start and ignores CLAUDE_CODE_SESSION_ID", async () => {
+    const prevClaude = process.env.CLAUDE_CODE_SESSION_ID;
+    const prevPresent = process.env.CC_PRESENT_SESSION_ID;
     process.env.CLAUDE_CODE_SESSION_ID = "claude-env-leak";
+    delete process.env.CC_PRESENT_SESSION_ID;
     try {
       const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
       h.start("pi-own-id");
+      expect(process.env.CC_PRESENT_SESSION_ID).toBe("pi-own-id");
+      expect(h.watches).toHaveLength(0);
       await h.ask("pi-own-id", { question: "Proceed?" });
-      expect(h.watches[0]!.args).toEqual(["watch", "--session", "pi-own-id"]);
+      expect(h.watches).toHaveLength(1);
+      expect(h.watches[0]!.args).toContain("pi-own-id");
+      expect(h.watches[0]!.args).not.toContain("claude-env-leak");
       expect(h.execs[0]!.args).toContain("pi-own-id");
       expect(h.execs[1]!.args).toContain("pi-own-id");
-      expect(h.watches[0]!.args).not.toContain("claude-env-leak");
     } finally {
-      if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
-      else process.env.CLAUDE_CODE_SESSION_ID = prev;
+      if (prevClaude === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = prevClaude;
+      if (prevPresent === undefined) delete process.env.CC_PRESENT_SESSION_ID;
+      else process.env.CC_PRESENT_SESSION_ID = prevPresent;
     }
   });
 
-  test("shares one watch for ask answers and show artifact taps as followUp messages", async () => {
+  test("starts watch lazily only on ask or successful bash cc-present show/start", async () => {
     const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
-    h.start("pi-shared");
-    await h.ask("pi-shared", { question: "Deploy?", options: ["Canary", "All"] });
+    h.start("pi-lazy");
+    h.toolResult("pi-lazy", "bash", "git status");
+    h.toolResult("pi-lazy", "bash", "cc-present status");
+    h.toolResult("pi-lazy", "bash", "cc-present show page.json", true);
+    h.toolResult("pi-lazy", "read", "cc-present show page.json");
+    expect(h.watches).toHaveLength(0);
+
+    h.toolResult("pi-lazy", "bash", "cc-present show page.json");
     expect(h.watches).toHaveLength(1);
-    const askEv = {
+    await h.ask("pi-lazy", { question: "Ship?" });
+    expect(h.watches).toHaveLength(1);
+
+    h.toolResult("pi-lazy", "bash", "cc-present show --replace page.json");
+    await h.watches[0]!.emitLine({ schemaVersion: 1, type: "present.closed" });
+    await h.watches[0]!.close(0);
+    expect(h.watches).toHaveLength(2);
+  });
+
+  test("formats ask answers, write-ins, dismissals, and show artifact taps without raw JSON", async () => {
+    const h = harness([
+      { out: "url: http://127.0.0.1:7431/p/q\n" },
+      { out: "rev: 1\n" },
+      { out: "url: http://127.0.0.1:7431/p/q\n" },
+      { out: "rev: 2\n" },
+      { out: "url: http://127.0.0.1:7431/p/q\n" },
+      { out: "rev: 3\n" },
+    ]);
+    const rChoice = await h.ask("pi-msg", { question: "Deploy?", options: ["Canary", "All"] });
+    const rInput = await h.ask("pi-msg", { question: "Tag name?" });
+    const rDismiss = await h.ask("pi-msg", { question: "Optional note?" });
+    expect(h.watches).toHaveLength(1);
+
+    await h.watches[0]!.emitLine({
       schemaVersion: 1,
       type: "choice.selected",
-      blockId: "ask-1-q",
+      blockId: `${rChoice.details.id}-q`,
       optionIds: ["Canary"],
-    };
-    const tapEv = {
+    });
+    await h.watches[0]!.emitLine({
+      schemaVersion: 1,
+      type: "input.submitted",
+      blockId: `${rInput.details.id}-q`,
+      text: "v1.2.3",
+    });
+    await h.watches[0]!.emitLine({
+      schemaVersion: 1,
+      type: "input.submitted",
+      blockId: `${rDismiss.details.id}-q`,
+      text: "   ",
+    });
+    await h.watches[0]!.emitLine({
       schemaVersion: 1,
       type: "pack.interaction",
       blockId: "page-status-1234",
       payload: { last: { type: "cc-answer", card: "rollout", label: "Pause" } },
-    };
-    await h.watches[0]!.emitLine(askEv);
-    await h.watches[0]!.emitLine(tapEv);
-    expect(h.sent).toEqual([
+    });
+
+    expect(h.sent.map((s) => ({ content: s.msg.content, opts: s.opts }))).toEqual([
       {
-        msg: { customType: "cc-present", content: JSON.stringify(askEv), display: true, details: askEv },
+        content: 'Answer to "Deploy?": Canary',
         opts: { deliverAs: "followUp", triggerTurn: true },
       },
       {
-        msg: { customType: "cc-present", content: JSON.stringify(tapEv), display: true, details: tapEv },
+        content: 'Answer to "Tag name?": v1.2.3',
+        opts: { deliverAs: "followUp", triggerTurn: true },
+      },
+      {
+        content: 'Question dismissed: "Optional note?"',
+        opts: { deliverAs: "followUp", triggerTurn: true },
+      },
+      {
+        content: 'Answer to "rollout": Pause',
         opts: { deliverAs: "followUp", triggerTurn: true },
       },
     ]);
   });
 
-  test("ignores presence and close frames, respawns after present.closed, not after crash", async () => {
-    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
-    h.start("pi-life");
-    await h.watches[0]!.emitLine({ type: "channel.changed", connected: true });
+  test("wakes model on present.closed when an ask is still open, and stays silent when none are", async () => {
+    const h = harness([
+      { out: "url: http://127.0.0.1:7431/p/q\n" },
+      { out: "rev: 1\n" },
+      { out: "url: http://127.0.0.1:7431/p/q\n" },
+      { out: "rev: 2\n" },
+    ]);
+    await h.ask("pi-close", { question: "Keep cache?" });
     await h.watches[0]!.emitLine({ schemaVersion: 1, type: "present.closed" });
-    expect(h.sent).toHaveLength(0);
     await h.watches[0]!.close(0);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]!.msg.content).toContain("Keep cache?");
+    expect(h.sent[0]!.opts).toEqual({ deliverAs: "followUp", triggerTurn: true });
+    expect(h.watches).toHaveLength(1);
+
+    const r2 = await h.ask("pi-close", { question: "Run migrations?" });
     expect(h.watches).toHaveLength(2);
-    expect(h.watches[1]!.args).toEqual(["watch", "--session", "pi-life"]);
-    await h.watches[1]!.fail(new Error("ENOENT"));
-    await h.watches[1]!.close(1);
+    await h.watches[1]!.emitLine({
+      schemaVersion: 1,
+      type: "input.submitted",
+      blockId: `${r2.details.id}-q`,
+      text: "yes",
+    });
+    await h.watches[1]!.emitLine({ schemaVersion: 1, type: "present.closed" });
+    await h.watches[1]!.close(0);
+    expect(h.sent).toHaveLength(2);
     expect(h.watches).toHaveLength(2);
-    await h.ask("pi-life", { question: "Retry?" });
-    expect(h.watches).toHaveLength(3);
   });
 
-  test("session_shutdown kills watcher, drops late events, and does not respawn", async () => {
-    const h = harness();
-    h.start("pi-stop");
-    await h.watches[0]!.emitLine({ schemaVersion: 1, type: "present.closed" });
+  test("skips non-JSON and malformed watch lines without crashing", async () => {
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
+    const r = await h.ask("pi-bad", { question: "Mode?", options: ["Fast", "Safe"] });
+    await h.watches[0]!.emitRaw("not json {");
+    await h.watches[0]!.emitRaw("null");
+    await h.watches[0]!.emitRaw("{}");
+    await h.watches[0]!.emitLine({ type: "channel.changed", connected: true });
+    expect(h.sent).toHaveLength(0);
+    await h.watches[0]!.emitLine({
+      schemaVersion: 1,
+      type: "choice.selected",
+      blockId: `${r.details.id}-q`,
+      optionIds: ["Safe"],
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]!.msg.content).toBe('Answer to "Mode?": Safe');
+  });
+
+  test("session_shutdown kills watcher and drops late events", async () => {
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
+    await h.ask("pi-stop", { question: "Proceed?" });
     h.shutdown();
     expect(h.watches[0]!.killed).toBe(true);
     await h.watches[0]!.emitLine({
@@ -275,12 +386,13 @@ describe("cc-present pi ask extension", () => {
     expect(h.watches).toHaveLength(1);
   });
 
-  test("surfaces CLI failure stderr from start or update-block", async () => {
+  test("surfaces CLI failure stderr from start or update-block without starting watch", async () => {
     const h = harness([
       { out: "url: http://127.0.0.1:7431/p/q\n" },
       { err: "daemon refused update", code: 1 },
     ]);
     await expect(h.ask("pi-err", { question: "Fail?" })).rejects.toThrow("daemon refused update");
+    expect(h.watches).toHaveLength(0);
   });
 
   test("keeps pi/ask.ts within the 80-line budget and 100-column formatting width", () => {
