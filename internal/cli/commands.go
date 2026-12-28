@@ -135,6 +135,7 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 	var session, cwd, title, docPath, root, reason string
 	var fresh, replace bool
 	var reopen []string
+	var reask ccdaemon.Reask
 	var w ccdaemon.Writer
 	c := &cobra.Command{
 		Use:   "start",
@@ -192,7 +193,8 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 					}
 				}
 			}
-			res, err := cl.Start(ctx, sess, scope, pid, w, startMode(fresh, replace), namedOther(ctx, session, scope, pid), reopen, reason, title, docJSON)
+			withdrawReason := splitReason(&reask, reason)
+			res, err := cl.Start(ctx, sess, scope, pid, w, startMode(fresh, replace), namedOther(ctx, session, scope, pid), reopen, reask, withdrawReason, title, docJSON)
 			if err != nil {
 				return err
 			}
@@ -215,25 +217,43 @@ func newStartCmd(d cmd.Deps) *cobra.Command {
 	c.Flags().BoolVar(&replace, "replace", false, "close this session's open artifact and start a fresh one")
 	c.Flags().StringVar(&docPath, "doc", "", "seed the artifact with a document from a file (- for stdin)")
 	c.Flags().StringSliceVar(&reopen, "reopen", nil, reopenUsage)
-	c.Flags().StringVar(&reason, "reason", "", withdrawReasonUsage)
+	writeReasonFlags(c, &reask, &reason)
 	writerFlags(c, &w)
 	c.Flags().StringVar(&root, "root", "", "checkout that code block src paths and markdown code cites resolve under (defaults to the git toplevel of the current directory)")
 	return c
 }
 
-const (
-	reopenUsage         = "block id to ask again although the human already answered it (repeatable)"
-	withdrawReasonUsage = `why a Slack-bound card stops asking (shown as "Withdrawn: <reason>")`
-)
+const reopenUsage = "block id to ask again although the human already answered it (repeatable)"
 
 func writerFlags(c *cobra.Command, w *ccdaemon.Writer) {
-	c.Flags().StringVar(&w.Lane, "lane", defaultLane(), "lane making this write (defaults to $CC_PRESENT_LANE); the first lane to write a card owns it, and another lane's write to it is refused")
+	c.Flags().StringVar(&w.Lane, "lane", defaultLane(), "lane making this write (defaults to $CC_PRESENT_LANE or host lane env); the first lane to write a card owns it, and another lane's write to it is refused")
 	c.Flags().Int64Var(&w.Rev, "rev", 0, "board rev printed by the read this write was built from (outcomes, block show, or an earlier write); refused when a block it changes was written after that rev")
 	c.Flags().BoolVar(&w.TakeOver, "take-over", false, "as the successor of the lane that owns the cards this write changes, take them over; needs --lane")
 }
 
 func defaultLane() string {
-	return os.Getenv("CC_PRESENT_LANE")
+	if lane := os.Getenv("CC_PRESENT_LANE"); lane != "" {
+		return lane
+	}
+	return os.Getenv("CLAUDE_LONG_RUNNING_LANE")
+}
+
+func reaskFlags(c *cobra.Command, reask *ccdaemon.Reask) {
+	c.Flags().StringSliceVar(&reask.PRs, "owner-reask", nil, "pull request number to put back in front of the owner although they approved it at an earlier head, only when the owner asked to see it again (repeatable; needs --reason)")
+	c.Flags().StringVar(&reask.Reason, "reason", "", "why the owner asked to see the --owner-reask pull requests again")
+}
+
+func writeReasonFlags(c *cobra.Command, reask *ccdaemon.Reask, reason *string) {
+	c.Flags().StringSliceVar(&reask.PRs, "owner-reask", nil, "pull request number to put back in front of the owner although they approved it at an earlier head, only when the owner asked to see it again (repeatable; needs --reason)")
+	c.Flags().StringVar(reason, "reason", "", `why a Slack-bound card stops asking (shown as "Withdrawn: <reason>"), or why the owner asked to see --owner-reask pull requests again`)
+}
+
+func splitReason(reask *ccdaemon.Reask, reason string) string {
+	if len(reask.PRs) > 0 {
+		reask.Reason = reason
+		return ""
+	}
+	return reason
 }
 
 func printWarnings(c *cobra.Command, warnings []string) {
@@ -260,6 +280,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 	var session, cwd, round, roundTitle, root, reason string
 	var dryRun bool
 	var reopen []string
+	var reask ccdaemon.Reask
 	var w ccdaemon.Writer
 	c := &cobra.Command{
 		Use:   "push <file|->",
@@ -328,7 +349,8 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := cl.Push(ctx, sess, scope, pid, w, docJSON, reopen, reason, round, roundTitle)
+			withdrawReason := splitReason(&reask, reason)
+			res, err := cl.Push(ctx, sess, scope, pid, w, docJSON, reopen, reask, withdrawReason, round, roundTitle)
 			if err != nil {
 				return err
 			}
@@ -359,7 +381,7 @@ func newPushCmd(d cmd.Deps) *cobra.Command {
 	c.Flags().StringVar(&cwd, "cwd", "", "working directory (recorded on the request; artifacts are per-window, not resolved by directory)")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "validate the document only; print every violation and exit non-zero")
 	c.Flags().StringSliceVar(&reopen, "reopen", nil, reopenUsage)
-	c.Flags().StringVar(&reason, "reason", "", withdrawReasonUsage)
+	writeReasonFlags(c, &reask, &reason)
 	c.Flags().StringVar(&root, "root", "", "checkout that code block src paths and markdown code cites resolve under (defaults to the git toplevel of the current directory)")
 	c.Flags().StringVar(&round, "round", "", `round intent when a new top-level block lands in an engaged round: "current" (add to it) or "new" (close it and open the next)`)
 	c.Flags().StringVar(&roundTitle, "round-title", "", "title for the round opened by --round new")
@@ -375,6 +397,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 	var session, cwd, after, round, roundTitle, root, reason string
 	var dryRun bool
 	var reopen []string
+	var reask ccdaemon.Reask
 	var w ccdaemon.Writer
 	c := &cobra.Command{
 		Use:   "update-block <file|->",
@@ -447,7 +470,8 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := cl.UpsertBlock(ctx, sess, scope, pid, w, blockJSON, reopen, reason, after, round, roundTitle)
+			withdrawReason := splitReason(&reask, reason)
+			res, err := cl.UpsertBlock(ctx, sess, scope, pid, w, blockJSON, reopen, reask, withdrawReason, after, round, roundTitle)
 			if err != nil {
 				return err
 			}
@@ -475,7 +499,7 @@ func newUpdateBlockCmd(d cmd.Deps) *cobra.Command {
 	c.Flags().StringVar(&after, "after", "", "insert a new block after a top-level block, or into a card after a child (unknown ids error)")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "validate the single block only; print every violation and exit non-zero")
 	c.Flags().StringSliceVar(&reopen, "reopen", nil, reopenUsage)
-	c.Flags().StringVar(&reason, "reason", "", withdrawReasonUsage)
+	writeReasonFlags(c, &reask, &reason)
 	c.Flags().StringVar(&root, "root", "", "checkout that code block src paths and markdown code cites resolve under (defaults to the git toplevel of the current directory)")
 	c.Flags().StringVar(&round, "round", "", `round intent when the block is a new top-level block in an engaged round: "current" (add to it) or "new" (close it and open the next)`)
 	c.Flags().StringVar(&roundTitle, "round-title", "", "title for the round opened by --round new")

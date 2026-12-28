@@ -542,3 +542,15 @@ func TestChannelV1DeliveryToPiSession(t *testing.T) {
 		t.Fatalf("cc-present channel returned %v", chErr)
 	}
 }
+
+func TestToolDefaultLaneFallback(t *testing.T) {
+	t.Setenv("CC_PRESENT_LANE", "")
+	t.Setenv("CLAUDE_LONG_RUNNING_LANE", "drive-lane")
+	if got := toolDefaultLane(context.Background()); got != "drive-lane" {
+		t.Fatalf("toolDefaultLane fallback = %q, want drive-lane", got)
+	}
+	t.Setenv("CC_PRESENT_LANE", "explicit-lane")
+	if got := toolDefaultLane(context.Background()); got != "explicit-lane" {
+		t.Fatalf("toolDefaultLane explicit = %q, want explicit-lane", got)
+	}
+}

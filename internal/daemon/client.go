@@ -116,8 +116,8 @@ const (
 
 // Start creates or resumes the window's artifact, optionally seeding it with a
 // document w writes.
-func (cl *Client) Start(ctx context.Context, session, scope string, pid int, w Writer, mode StartMode, named bool, reopen []string, reason, title string, docJSON json.RawMessage) (StartResult, error) {
-	reply, res, err := cl.do(ctx, OpStart, session, scope, pid, body{Writer: w, New: mode == StartNew, Replace: mode == StartReplace, Named: named, Reopen: reopen, Reason: reason, Title: title, Doc: docJSON})
+func (cl *Client) Start(ctx context.Context, session, scope string, pid int, w Writer, mode StartMode, named bool, reopen []string, reask Reask, reason, title string, docJSON json.RawMessage) (StartResult, error) {
+	reply, res, err := cl.do(ctx, OpStart, session, scope, pid, body{Writer: w, New: mode == StartNew, Replace: mode == StartReplace, Named: named, Reopen: reopen, Reask: reask, Reason: reason, Title: title, Doc: docJSON})
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -138,8 +138,8 @@ func (cl *Client) Show(ctx context.Context, session, scope string, pid int, w Wr
 // revision the write landed at, the artifact's display URLs, and the round it
 // advanced into. round is the caller's declared round intent ("", "current", or
 // "new"); roundTitle titles a newly opened round.
-func (cl *Client) Push(ctx context.Context, session, scope string, pid int, w Writer, docJSON json.RawMessage, reopen []string, reason, round, roundTitle string) (PushResult, error) {
-	_, res, err := cl.do(ctx, OpPush, session, scope, pid, body{Writer: w, Doc: docJSON, Reopen: reopen, Reason: reason, Round: round, Title: roundTitle})
+func (cl *Client) Push(ctx context.Context, session, scope string, pid int, w Writer, docJSON json.RawMessage, reopen []string, reask Reask, reason, round, roundTitle string) (PushResult, error) {
+	_, res, err := cl.do(ctx, OpPush, session, scope, pid, body{Writer: w, Doc: docJSON, Reopen: reopen, Reask: reask, Reason: reason, Round: round, Title: roundTitle})
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -161,8 +161,8 @@ type UpsertResult struct {
 // UpsertBlock inserts or replaces a single block as w, optionally after another.
 // round is the caller's declared round intent ("", "current", or "new") and
 // roundTitle titles a newly opened round.
-func (cl *Client) UpsertBlock(ctx context.Context, session, scope string, pid int, w Writer, blockJSON json.RawMessage, reopen []string, reason, after, round, roundTitle string) (UpsertResult, error) {
-	_, res, err := cl.do(ctx, OpUpsertBlock, session, scope, pid, body{Writer: w, Block: blockJSON, Reopen: reopen, Reason: reason, After: after, Round: round, Title: roundTitle})
+func (cl *Client) UpsertBlock(ctx context.Context, session, scope string, pid int, w Writer, blockJSON json.RawMessage, reopen []string, reask Reask, reason, after, round, roundTitle string) (UpsertResult, error) {
+	_, res, err := cl.do(ctx, OpUpsertBlock, session, scope, pid, body{Writer: w, Block: blockJSON, Reopen: reopen, Reask: reask, Reason: reason, After: after, Round: round, Title: roundTitle})
 	out := UpsertResult{Round: res.Round, Rev: res.Rev, Warnings: res.Warnings}
 	if err != nil || res.Reworded == nil {
 		return out, err
@@ -300,8 +300,8 @@ func (cl *Client) SlackUndone(ctx context.Context, session, scope string, pid in
 // ImportVerdicts carries verdicts given on an earlier board onto the window's
 // pr-groups rows, leaving any row that already has a verdict untouched unless
 // replace overwrites it.
-func (cl *Client) ImportVerdicts(ctx context.Context, session, scope string, pid int, verdictsJSON json.RawMessage, replace bool) (ImportResult, error) {
-	_, res, err := cl.do(ctx, OpImportVerdicts, session, scope, pid, body{Verdicts: verdictsJSON, Replace: replace})
+func (cl *Client) ImportVerdicts(ctx context.Context, session, scope string, pid int, verdictsJSON json.RawMessage, replace bool, reask Reask) (ImportResult, error) {
+	_, res, err := cl.do(ctx, OpImportVerdicts, session, scope, pid, body{Verdicts: verdictsJSON, Replace: replace, Reask: reask})
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -314,19 +314,19 @@ func (cl *Client) ImportVerdicts(ctx context.Context, session, scope string, pid
 
 // MoveVerdicts re-keys recorded verdicts onto other triage items or pr-groups
 // rows, clearing each source unless its move keeps it.
-func (cl *Client) MoveVerdicts(ctx context.Context, session, scope string, pid int, movesJSON json.RawMessage) error {
-	_, _, err := cl.do(ctx, OpMoveVerdicts, session, scope, pid, body{Verdicts: movesJSON})
+func (cl *Client) MoveVerdicts(ctx context.Context, session, scope string, pid int, movesJSON json.RawMessage, reask Reask) error {
+	_, _, err := cl.do(ctx, OpMoveVerdicts, session, scope, pid, body{Verdicts: movesJSON, Reask: reask})
 	return err
 }
 
 // CarryVerdict moves a pr-groups row's recorded verdict to a new head the agent
 // judged the same change, keeping the head and time the human tapped.
-func (cl *Client) CarryVerdict(ctx context.Context, session, scope string, pid int, carry VerdictCarry) (CarryResult, error) {
+func (cl *Client) CarryVerdict(ctx context.Context, session, scope string, pid int, carry VerdictCarry, reask Reask) (CarryResult, error) {
 	raw, err := json.Marshal(carry)
 	if err != nil {
 		return CarryResult{}, err
 	}
-	_, res, err := cl.do(ctx, OpCarryVerdict, session, scope, pid, body{Verdicts: raw})
+	_, res, err := cl.do(ctx, OpCarryVerdict, session, scope, pid, body{Verdicts: raw, Reask: reask})
 	if err != nil {
 		return CarryResult{}, err
 	}

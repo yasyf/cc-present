@@ -416,6 +416,30 @@ func TestFilterBlockThenStripDocsNarrowsHistory(t *testing.T) {
 	}
 }
 
+func TestSplitReasonRoutesBetweenWithdrawalAndReask(t *testing.T) {
+	var reask ccdaemon.Reask
+	if got := splitReason(&reask, "superseded"); got != "superseded" || reask.Reason != "" {
+		t.Fatalf("without owner-reask: withdraw=%q reask.Reason=%q, want superseded and empty", got, reask.Reason)
+	}
+
+	reask = ccdaemon.Reask{PRs: []string{"42"}}
+	if got := splitReason(&reask, "owner asked again"); got != "" || reask.Reason != "owner asked again" {
+		t.Fatalf("with owner-reask: withdraw=%q reask.Reason=%q, want empty and owner asked again", got, reask.Reason)
+	}
+}
+
+func TestDefaultLaneFallback(t *testing.T) {
+	t.Setenv("CC_PRESENT_LANE", "")
+	t.Setenv("CLAUDE_LONG_RUNNING_LANE", "drive-lane")
+	if got := defaultLane(); got != "drive-lane" {
+		t.Fatalf("defaultLane fallback = %q, want drive-lane", got)
+	}
+	t.Setenv("CC_PRESENT_LANE", "explicit-lane")
+	if got := defaultLane(); got != "explicit-lane" {
+		t.Fatalf("defaultLane explicit = %q, want explicit-lane", got)
+	}
+}
+
 func mustDoc(t *testing.T, s string) *doc.Doc {
 	t.Helper()
 	var d doc.Doc

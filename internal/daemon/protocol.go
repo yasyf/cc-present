@@ -87,6 +87,7 @@ type body struct {
 	Verdicts    json.RawMessage `json:"verdicts,omitempty"`   // import-verdicts | move-verdicts | carry-verdict
 	Named       bool            `json:"named,omitempty"`
 	Reopen      []string        `json:"reopen,omitempty"`
+	Reask       Reask           `json:"reask,omitempty"`
 	View        OutcomeView     `json:"view,omitempty"`        // outcomes
 	Since       string          `json:"since,omitempty"`       // outcomes
 	Nonce       string          `json:"nonce,omitempty"`       // interact

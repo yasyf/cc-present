@@ -235,7 +235,7 @@ func handleStart(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc, chann
 	var warnings []string
 	var seq int64
 	if d != nil {
-		if warnings, seq, err = appendSeedDoc(hc, sub.ID, b.Doc, d, seedWriter, b.Reopen, b.Reason); err != nil {
+		if warnings, seq, err = appendSeedDoc(hc, sub.ID, b.Doc, d, seedWriter, b.Reopen, b.Reask, b.Reason); err != nil {
 			return errReply(err.Error())
 		}
 	}
@@ -451,7 +451,7 @@ func shownPage(d *doc.Doc) bool {
 // top-level block to a round the human has engaged, an unspecified round intent
 // is rejected; --round new closes the dirty round into history and opens the
 // next before the replacement lands.
-func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.Doc, w Writer, reopen []string, reason string) ([]string, int64, error) {
+func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.Doc, w Writer, reopen []string, reask Reask, reason string) ([]string, int64, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	board, err := caughtUp(hc.Ctx, hc.DB, subID)
@@ -468,7 +468,7 @@ func appendSeedDoc(hc ccd.HandlerCtx, subID string, raw json.RawMessage, d *doc.
 	if err := claimThreads(hc.Ctx, hc.DB, subID, st.Doc, d.Blocks); err != nil {
 		return nil, 0, err
 	}
-	gate, err := newAdmitGate(hc.Ctx, hc.DB, subID, st, board.retired, reopen)
+	gate, err := newAdmitGate(hc.Ctx, hc.DB, subID, st, board.retired, reopen, reask)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -531,7 +531,7 @@ func handlePush(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc) ccd.Re
 	if err := claimThreads(hc.Ctx, hc.DB, sub.ID, st.Doc, d.Blocks); err != nil {
 		return errReply(err.Error())
 	}
-	gate, err := newAdmitGate(hc.Ctx, hc.DB, sub.ID, st, board.retired, b.Reopen)
+	gate, err := newAdmitGate(hc.Ctx, hc.DB, sub.ID, st, board.retired, b.Reopen, b.Reask)
 	if err != nil {
 		return errReply(err.Error())
 	}
@@ -616,7 +616,7 @@ func handleUpsertBlock(hc ccd.HandlerCtx, pt doc.PackTypes) ccd.Reply {
 	if err := claimThreads(hc.Ctx, hc.DB, sub.ID, st.Doc, []doc.Block{blk}); err != nil {
 		return errReply(err.Error())
 	}
-	gate, err := newAdmitGate(hc.Ctx, hc.DB, sub.ID, st, board.retired, b.Reopen)
+	gate, err := newAdmitGate(hc.Ctx, hc.DB, sub.ID, st, board.retired, b.Reopen, b.Reask)
 	if err != nil {
 		return errReply(err.Error())
 	}
