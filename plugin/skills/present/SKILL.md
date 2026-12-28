@@ -1,11 +1,11 @@
 ---
 name: present
-description: Present options, drafts, or work-in-progress to the human as a live interactive artifact — an approval board at a localhost URL whose every click streams back into this session in realtime. Use when the user asks to present something interactively, wants an approval board, says "let me pick", "present this for approval", or "show me the options", or at any moment you would otherwise dump a static HTML page for sign-off.
+description: Present options or drafts to the human as a live approval board whose clicks stream back here. Use when the user asks to present something interactively, wants an approval board, says "let me pick", "present this for approval", or "show me the options", or instead of a static HTML page for sign-off.
 ---
 
 # /present
 
-You are presenting work for human sign-off through a live web artifact. You compose a JSON document of typed blocks — cards, approvals, choices, diffs — and the human's clicks stream back to you as events while you keep working. You **never write HTML**; the blocks are the entire authoring surface. Everything is CLI calls to `cc-present` (or MCP tool calls on Cursor) — you are a thin wrapper around it.
+You are presenting options, drafts, or work-in-progress for human sign-off through a live web artifact — an approval board at a localhost URL whose every click streams back into this session in realtime. You compose a JSON document of typed blocks — cards, approvals, choices, diffs — and the human's clicks stream back to you as events while you keep working. You **never write HTML**; the blocks are the entire authoring surface. Everything is CLI calls to `cc-present` (or MCP tool calls on Cursor) — you are a thin wrapper around it.
 
 Invoke it as bare `cc-present` — Claude Code (≥ 2.1.91) puts the plugin's `bin/` on the Bash tool PATH. If the command isn't found or resolves to a stale version, fall back to the absolute path `"${CLAUDE_PLUGIN_ROOT}/bin/cc-present"` (or `"${CURSOR_PLUGIN_ROOT}/plugin/bin/cc-present"` on Cursor; see `reference/troubleshooting.md`), which resolves and caches the version-exact binary via binrun on its first call.
 
