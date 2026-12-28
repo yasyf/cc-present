@@ -1,15 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"testing"
-)
 
-var skillDescription = regexp.MustCompile(`(?m)^description: (.*)$`)
+	"gopkg.in/yaml.v3"
+)
 
 func TestSkillEntrySizes(t *testing.T) {
 	ceilings := map[string]int{"present": 5176, "author-pack": 4532}
@@ -32,12 +32,25 @@ func TestSkillEntrySizes(t *testing.T) {
 			if len(data) > ceiling {
 				t.Errorf("SKILL.md is %d bytes, ceiling %d", len(data), ceiling)
 			}
-			m := skillDescription.FindSubmatch(data)
-			if m == nil {
-				t.Fatal("no description line")
+			front, ok := bytes.CutPrefix(data, []byte("---\n"))
+			if !ok {
+				t.Fatal("no front matter")
 			}
-			if len(m[1]) > 300 {
-				t.Errorf("description is %d bytes, limit 300", len(m[1]))
+			front, _, ok = bytes.Cut(front, []byte("\n---\n"))
+			if !ok {
+				t.Fatal("unterminated front matter")
+			}
+			var meta struct {
+				Description string `yaml:"description"`
+			}
+			if err := yaml.Unmarshal(front, &meta); err != nil {
+				t.Fatalf("front matter: %v", err)
+			}
+			if meta.Description == "" {
+				t.Fatal("no description")
+			}
+			if len(meta.Description) > 300 {
+				t.Errorf("description is %d bytes, limit 300", len(meta.Description))
 			}
 		})
 	}

@@ -1,6 +1,6 @@
 ---
 name: author-pack
-description: Author a block pack: custom block types as React components declared by JSON Schemas. Use when the user wants a new block type, custom component, or custom block on a cc-present board, asks to author, build, or write a block pack, or wants to extend cc-present's blocks beyond the built-ins.
+description: Author a block pack, custom block types as React components declared by JSON Schemas. Use when the user wants a new block type, custom component, or custom block on a cc-present board, asks to author, build, or write a block pack, or wants to extend cc-present's blocks beyond the built-ins.
 ---
 
 # /author-pack
