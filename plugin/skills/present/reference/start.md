@@ -5,7 +5,7 @@ Part of the `present` skill. `reference/…` paths are relative to the skill dir
 ## 2. Start the artifact and give the user the URL
 
 ```bash
-cc-present start --session "$CLAUDE_CODE_SESSION_ID" --doc "$DOC"
+cc-present start --session <id> --doc "$DOC"
 ```
 
 It prints:

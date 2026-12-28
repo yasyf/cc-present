@@ -750,18 +750,18 @@ The user asks: "present the two release-note drafts for approval." Write this to
 
 ```bash
 cc-present push --dry-run "$DOC"     # → ok
-cc-present start --session "$CLAUDE_CODE_SESSION_ID" --doc "$DOC"
+cc-present start --doc "$DOC"
 # session: 4f3a…  /  url: http://127.0.0.1:54713/p/release-note-drafts--b6cc453c
 # tailnet: http://<machine>.<tailnet>.ts.net:<leg-port>/p/release-note-drafts--b6cc453c  /  channel: pending
 ```
 
-Channel is `pending`, so arm the Monitor on `watch` and keep working. Events arrive:
+Channel is `pending`, so start `watch` in the background and keep working. Events arrive:
 
 - `{"blockId":"opener-choice","optionIds":["punchy"],"type":"choice.selected"}` — informational. Ledger: `choice:opener-choice`. Keep working.
-- `{"blockId":"cli-approval","id":"9f2c11ab","text":"mention the exit code","type":"feedback.created"}` — reply inline (`cc-present reply --block cli-approval --re 9f2c11ab --body "Adding the exit code now."`) and upsert `card-cli` with the exit-code mention, or if a burst lands at once (say `opener-approval` rejects seconds later), optionally dispatch `cc-present:present-triage` to classify unhandled items and handle or fan out the redrafts. Ledger: `feedback:9f2c11ab`, `decision:opener-approval:rejected`.
+- `{"blockId":"cli-approval","id":"9f2c11ab","text":"mention the exit code","type":"feedback.created"}` — reply inline (`cc-present reply --block cli-approval --re 9f2c11ab --body "Adding the exit code now."`) and upsert `card-cli` with the exit-code mention, or if a burst lands at once (say `opener-approval` rejects seconds later), optionally dispatch a triage worker to classify unhandled items and handle or fan out the redrafts. Ledger: `feedback:9f2c11ab`, `decision:opener-approval:rejected`.
 - `{"blockId":"opener-approval","type":"decision.created","verdict":"approved"}` — the redraft landed; no note. Informational. Ledger: `decision:opener-approval:approved`.
 - `{"revision":1,"type":"submit"}` — both cards were upserted this round, so the submit also closes round 1: they freeze read-only into the Earlier rounds drawer. Drain `outcomes`, summarize in chat ("CLI wording approved with the exit-code mention; opener: 'Validate first. Ship faster.'"), write the approved text into `CHANGELOG.md`.
-- Round 2: the exit-code mention deserves its own sign-off. `round --title "Exit-code wording"` prints `round: 2`, then upsert a fresh `card-exit-code` — the live board shows only that card, and round 1 opens from the header's "Earlier rounds (1)" entry. On `{"blockId":"exit-approval","type":"decision.created","verdict":"approved"}` and the next submit, `close --summary "Both drafts approved."` — the Monitor's `watch` prints `{"summary":"Both drafts approved.","type":"present.closed"}` and exits on its own.
+- Round 2: the exit-code mention deserves its own sign-off. `round --title "Exit-code wording"` prints `round: 2`, then upsert a fresh `card-exit-code` — the live board shows only that card, and round 1 opens from the header's "Earlier rounds (1)" entry. On `{"blockId":"exit-approval","type":"decision.created","verdict":"approved"}` and the next submit, `close --summary "Both drafts approved."` — `watch` prints `{"summary":"Both drafts approved.","type":"present.closed"}` and exits on its own.
 
 ## Board templates
 

@@ -4,7 +4,7 @@ Part of the `present` skill. `reference/…` paths are relative to the skill dir
 
 ## 1. Compose the document
 
-Write the document JSON to a file in your **session scratchpad** and pass the path — never inline the JSON in a Bash argument or heredoc. Full block reference: `reference/blocks.md`. The rules that matter most:
+Write the document JSON to a file in your **session scratchpad** and pass the path — never inline the JSON in a shell argument or heredoc. Full block reference: `reference/blocks.md`. The rules that matter most:
 
 - One **card** per decision unit; **sections** group cards into tiers.
 - Every block id is globally unique, kebab-case; a card nests leaf blocks only (one level deep).
@@ -23,7 +23,7 @@ Write the document JSON to a file in your **session scratchpad** and pass the pa
 
 **Pack blocks.** When no built-in fits, installed block packs may supply extra types. Run `cc-present pack list` to see them: each block prints as a dotted type (`example.rating`), and each pack prints the absolute path of its reference fragment — read that fragment before first use; it documents the pack's fields the way `reference/blocks.md` documents the built-ins. Compose a dotted type like any other block. `push --dry-run` validates pack blocks against their schemas too; an uninstalled dotted type fails the dry run with `pack block type "example.rating" is not installed`.
 
-**Explanations and one-off artifacts.** On **Cursor IDE and Cloud Agents**, route read-only static deliverables (`display.*` summaries, comparisons, timelines, diagrams, dashboards) natively to **Cursor Canvas (`WriteCanvas`)** instead of `cc-present`. On Claude Code (or when you need a localhost/tailnet URL), the plugin ships a read-only `display` pack for explaining rather than deciding; its fields are in the reference path `cc-present pack list` prints for `display`.
+**Explanations and one-off artifacts.** When you need a localhost or tailnet URL (and on hosts without a native canvas), the `display` pack renders read-only explanations rather than decisions; its fields are in the reference path `cc-present pack list` prints for `display`. On Cursor IDE and Cloud Agents, see `reference/cursor.md` for routing static deliverables.
 
 - `display.page`: long-form Markdown whose ```` ```mermaid ```` fences render as diagrams.
 - `display.sequence`: one to three side-by-side panels of actors and messages, stepped in lockstep with play and pause, for an old flow next to a new one.
@@ -43,9 +43,9 @@ Strikes and pin comments are optional: they never hold back "All answered", so r
 
 **cc-ui pages.** The plugin ships a `ui` pack with one interactive block, `ui.page`. It renders a cc-ui page document through `<cc-page>` (decisions, `arch/v1` diagrams, stories, diffs, comparisons, and queues) and forwards `cc-answer`, `cc-answers`, `cc-ask`, and `cc-input` events as `pack.interaction`. Interactions are optional like `plan.calls` and `plan.mock`; its fields and payload shape live in the reference path `cc-present pack list` prints for `ui`.
 
-To put a bare cc-ui page file (`title`, `glance`, `blocks`, no `type`) in front of the reader in one step, run `cc-present show <file.json>` and hand them the printed `url:` or `tailnet:` link. `cc-present show` also opens a single HTML, SVG, or Markdown file. With no open artifact, it creates one whose whole document is that file. Over an open shown page or display page, it replaces the document in place on the same URL. Over an open decision board, `.json` appends the page as a `ui.page` block without disturbing verdicts or the round in progress, and showing the same file again updates that block in place; `.html`, `.svg`, and `.md` refuse so they never overwrite the board.
+To publish a bare cc-ui page file (`title`, `glance`, `blocks`, no `type`) as a living, tailnet-served artifact in one step, run `cc-present show <file.json> --session <id>` and hand the reader the printed `url:` or `tailnet:` link. `cc-present show` also opens a single HTML, SVG, or Markdown file. With no open artifact, it creates one whose whole document is that file. To update a living artifact in place without changing its URL, upsert with `cc-present update-block` (or re-run `cc-present show` on the same `.json` file); over an open decision board, `.json` appends the page as a `ui.page` block without disturbing verdicts or the round in progress, while `.html`, `.svg`, and `.md` refuse so they never overwrite the board.
 
-`--new` opens a fresh artifact, `--replace` closes the open one first, `--title` overrides the page title, and `--height` pins an HTML or SVG frame. Local media inside a `.json` page (`video.src`, `video.poster`, `image.src`, `before_after`) uploads and rewrites to `asset:` automatically, and an invalid page fails before touching the daemon with every violation listed at once.
+`--new` opens a fresh artifact, `--replace` closes the open one and starts a fresh URL, `--title` overrides the page title, and `--height` pins an HTML or SVG frame. Local media inside a `.json` page (`video.src`, `video.poster`, `image.src`, `before_after`) uploads and rewrites to `asset:` automatically, and an invalid page fails before touching the daemon with every violation listed at once.
 
 **Presenting a plan.** When the user asks for a plan, RFC, or design before you build, present it as a plan board. It opens on a Why card in their words, gives each behavior one card with one exhibit and the decision it carries, and ends on Shared and Not changing. "Present a plan" in `reference/blocks.md` has the shape, the word rules, and a skeleton.
 
