@@ -51,6 +51,33 @@ The plugin auto-installs the binary and wires the loop. It adds an MCP channel t
 
 cc-present depends on the [captain-hook](https://github.com/yasyf/captain-hook) plugin, which dispatches the guard that suggests a live board whenever Claude reaches for the built-in Artifact tool. captain-hook installs itself. The first session registers its marketplace and Claude Code resolves the dependency, so you add only cc-present's own marketplace, on install and on upgrade alike.
 
+## Use with pi
+
+Install cc-present as a [pi](https://pi.dev) package:
+
+```bash
+pi install git:github.com/yasyf/cc-present
+```
+
+The package ships the `present` skill and the `./pi/ask.ts` extension. The extension registers a non-blocking `ask` tool backed by board-only cards (`mirror: false`) using pi's own session id, and runs one shared `cc-present watch` follow that delivers both `ask` answers and taps on living artifacts published with `cc-present show` into the session as follow-up messages.
+
+To pick cc-present's `ask` over [pi-harness](https://github.com/yasyf/pi-harness)'s `ask` for a repository whose personal settings already load `pi-harness`, exclude `pi-harness`'s extension with a project package filter in `.pi/settings.json`:
+
+```json
+{
+  "packages": [
+    {
+      "source": "git:github.com/yasyf/pi-harness",
+      "autoload": false,
+      "extensions": ["!**/ask.ts"]
+    },
+    "git:github.com/yasyf/cc-present"
+  ]
+}
+```
+
+If `pi-harness` is declared only at project scope, omit `"autoload": false` and keep `"extensions": ["!**/ask.ts"]`.
+
 ## Pair your phone
 
 Boards work from the couch too. Scan the terminal QR code with the cc-present iOS app:
