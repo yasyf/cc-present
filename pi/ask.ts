@@ -66,7 +66,6 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn) {
   let watcher: ChildProcess | null = null;
   let alive = true;
   let closed = false;
-  let rearm = false;
   const asks = new Map<string, string>();
   const open = new Set<string>();
   const send = (customType: string, content: string, details: unknown) =>
@@ -78,17 +77,18 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn) {
   const follow = (sid: string, replace = false) => {
     if (!alive) return;
     if (watcher) {
-      if (replace || closed) rearm = true;
-      return;
+      if (!replace && !closed) return;
+      watcher.kill();
+      watcher = null;
+      if (replace) open.clear();
     }
     closed = false;
-    rearm = false;
     const child = spawnFn("cc-present", ["watch", "--session", sid], {
       stdio: ["ignore", "pipe", "ignore"],
     });
     watcher = child;
     createInterface({ input: child.stdout! }).on("line", (line) => {
-      if (!alive || !line) return;
+      if (!alive || !line || watcher !== child) return;
       let ev: Record<string, any>;
       try {
         ev = JSON.parse(line);
@@ -109,10 +109,7 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn) {
       send(kind, formatEvent(ev, asks, open), ev);
     });
     child.on("error", () => (watcher = watcher === child ? null : watcher));
-    child.on("close", () => {
-      if (watcher === child) watcher = null;
-      if (alive && rearm) follow(sid);
-    });
+    child.on("close", () => (watcher = watcher === child ? null : watcher));
   };
 
   pi.on("session_start", (_e, ctx) => {

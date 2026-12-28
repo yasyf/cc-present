@@ -259,7 +259,8 @@ describe("cc-present pi ask extension", () => {
     expect(h.watches).toHaveLength(1);
 
     h.toolResult("pi-lazy", "bash", "cc-present show --replace page.json");
-    await h.watches[0]!.emitLine({ schemaVersion: 1, type: "present.closed" });
+    expect(h.watches[0]!.killed).toBe(true);
+    expect(h.watches).toHaveLength(2);
     await h.watches[0]!.close(0);
     expect(h.watches).toHaveLength(2);
   });
