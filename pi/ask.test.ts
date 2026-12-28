@@ -1,11 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import type { ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess, execFile, spawn } from "node:child_process";
+import type { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import askExtension from "./ask.ts";
+
+type ExecFileAsync = ReturnType<typeof promisify<typeof execFile>>;
 
 type FakeWatch = {
   args: string[];
@@ -23,6 +26,15 @@ type ExecReply = { out?: string; err?: string; code?: number };
 type Sent = { msg: Record<string, unknown>; opts: Record<string, unknown> };
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 10));
+const origClaude = process.env.CLAUDE_CODE_SESSION_ID;
+const origPresent = process.env.CC_PRESENT_SESSION_ID;
+
+afterEach(() => {
+  if (origClaude === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+  else process.env.CLAUDE_CODE_SESSION_ID = origClaude;
+  if (origPresent === undefined) delete process.env.CC_PRESENT_SESSION_ID;
+  else process.env.CC_PRESENT_SESSION_ID = origPresent;
+});
 
 function harness(replies: ExecReply[] = []) {
   const handlers = new Map<string, (...a: unknown[]) => unknown>();
@@ -40,8 +52,11 @@ function harness(replies: ExecReply[] = []) {
       params: { question: string; options?: string[] },
       sig: unknown,
       upd: unknown,
-      ctx: { sessionManager: { getSessionId(): string } },
-    ) => Promise<{ content: { type: string; text: string }[]; details: { id: string; url: string } }>;
+      ctx: unknown,
+    ) => Promise<{
+      content: { type: string; text: string }[];
+      details: { id: string; url: string };
+    }>;
   } | null = null;
 
   const pi = {
@@ -60,61 +75,57 @@ function harness(replies: ExecReply[] = []) {
   const spawnFn = ((_cmd: string, args: string[]) => {
     const child = new EventEmitter() as ChildProcess;
     const stdout = new PassThrough();
-    const stderr = new PassThrough();
-    const stdin = new PassThrough();
-    Object.assign(child, { stdout, stderr, stdin });
-    if (args[0] === "watch") {
-      const w: FakeWatch = {
-        args,
-        killed: false,
-        stdout,
-        child,
-        async emitLine(ev) {
-          stdout.write(`${JSON.stringify(ev)}\n`);
-          await flush();
-        },
-        async emitRaw(line) {
-          stdout.write(`${line}\n`);
-          await flush();
-        },
-        async close(code = 0) {
-          stdout.end();
-          await flush();
-          child.emit("close", code);
-          await flush();
-        },
-        async fail(err) {
-          child.emit("error", err);
-          await flush();
-        },
-      };
-      child.kill = (() => {
-        w.killed = true;
-        return true;
-      }) as ChildProcess["kill"];
-      watches.push(w);
-      return child;
-    }
-    const reply = replies.shift() ?? { out: "" };
-    let input = "";
-    stdin.on("data", (d) => (input += d));
-    stdin.on("end", () => {
-      execs.push({ args, input });
-      let done = 0;
-      const finish = () => {
-        if (++done === 2) child.emit("close", reply.code ?? 0);
-      };
-      stdout.once("end", finish);
-      stderr.once("end", finish);
-      if (reply.out) stdout.write(reply.out);
-      if (reply.err) stderr.write(reply.err);
-      stdout.end();
-      stderr.end();
-    });
+    Object.assign(child, { stdout });
+    const w: FakeWatch = {
+      args,
+      killed: false,
+      stdout,
+      child,
+      async emitLine(ev) {
+        stdout.write(`${JSON.stringify(ev)}\n`);
+        await flush();
+      },
+      async emitRaw(line) {
+        stdout.write(`${line}\n`);
+        await flush();
+      },
+      async close(code = 0) {
+        stdout.end();
+        await flush();
+        child.emit("close", code);
+        await flush();
+      },
+      async fail(err) {
+        child.emit("error", err);
+        await flush();
+      },
+    };
+    child.kill = (() => {
+      w.killed = true;
+      return true;
+    }) as ChildProcess["kill"];
+    watches.push(w);
     return child;
   }) as unknown as typeof spawn;
 
-  askExtension(pi, spawnFn);
+  const execFn = ((_cmd: string, args: string[]) => {
+    const reply = replies.shift() ?? { out: "" };
+    const stdin = new PassThrough();
+    let input = "";
+    stdin.on("data", (d) => (input += d));
+    const done = new Promise<{ stdout: string; stderr: string }>((res, rej) => {
+      const finish = () => {
+        execs.push({ args, input });
+        if (reply.code) rej(new Error(reply.err || `exit ${reply.code}`));
+        else res({ stdout: reply.out ?? "", stderr: reply.err ?? "" });
+      };
+      if (args.includes("-")) stdin.on("end", finish);
+      else queueMicrotask(finish);
+    });
+    return Object.assign(done, { child: { stdin } as unknown as ChildProcess });
+  }) as unknown as ExecFileAsync;
+
+  askExtension(pi, spawnFn, execFn);
   const ctx = (sid: string) => ({ sessionManager: { getSessionId: () => sid } });
   return {
     tool: tool!,
@@ -122,11 +133,11 @@ function harness(replies: ExecReply[] = []) {
     execs,
     watches,
     start: (sid: string) => handlers.get("session_start")!({}, ctx(sid)),
-    toolResult: (sid: string, toolName: string, command: string, isError = false) =>
-      handlers.get("tool_result")!({ toolName, input: { command }, isError }, ctx(sid)),
-    shutdown: () => handlers.get("session_shutdown")!({}, ctx("")),
-    ask: (sid: string, params: { question: string; options?: string[] }) =>
-      tool!.execute("t1", params, undefined, undefined, ctx(sid)),
+    toolResult: (toolName: string, command: string, isError = false) =>
+      handlers.get("tool_result")!({ toolName, input: { command }, isError }, undefined),
+    shutdown: () => handlers.get("session_shutdown")!({}, undefined),
+    ask: (params: { question: string; options?: string[] }) =>
+      tool!.execute("t1", params, undefined, undefined, undefined),
   };
 }
 
@@ -171,7 +182,8 @@ describe("cc-present pi ask extension", () => {
       },
       { out: "rev: 2\n" },
     ]);
-    const res = await h.ask("pi-sess-1", {
+    h.start("pi-sess-1");
+    const res = await h.ask({
       question: "Retry policy?",
       options: ["Full jitter", "Decorrelated"],
     });
@@ -202,8 +214,9 @@ describe("cc-present pi ask extension", () => {
       { out: "session: sub-2\nurl: http://127.0.0.1:7431/p/questions--ef01\nchannel: inactive\n" },
       { out: "rev: 3\n" },
     ]);
-    const r1 = await h.ask("pi-sess-2", { question: "Branch name?" });
-    const r2 = await h.ask("pi-sess-2", { question: "Commit note?", options: [] });
+    h.start("pi-sess-2");
+    const r1 = await h.ask({ question: "Branch name?" });
+    const r2 = await h.ask({ question: "Commit note?", options: [] });
     expect(JSON.parse(h.execs[1]!.input)).toMatchObject({
       type: "card",
       title: "Branch name?",
@@ -221,51 +234,42 @@ describe("cc-present pi ask extension", () => {
   });
 
   test("sets CC_PRESENT_SESSION_ID on session_start and ignores CLAUDE_CODE_SESSION_ID", async () => {
-    const prevClaude = process.env.CLAUDE_CODE_SESSION_ID;
-    const prevPresent = process.env.CC_PRESENT_SESSION_ID;
     process.env.CLAUDE_CODE_SESSION_ID = "claude-env-leak";
     delete process.env.CC_PRESENT_SESSION_ID;
-    try {
-      const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
-      h.start("pi-own-id");
-      expect(process.env.CC_PRESENT_SESSION_ID).toBe("pi-own-id");
-      expect(h.watches).toHaveLength(0);
-      await h.ask("pi-own-id", { question: "Proceed?" });
-      expect(h.watches).toHaveLength(1);
-      expect(h.watches[0]!.args).toContain("pi-own-id");
-      expect(h.watches[0]!.args).not.toContain("claude-env-leak");
-      expect(h.execs[0]!.args).toContain("pi-own-id");
-      expect(h.execs[1]!.args).toContain("pi-own-id");
-    } finally {
-      if (prevClaude === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
-      else process.env.CLAUDE_CODE_SESSION_ID = prevClaude;
-      if (prevPresent === undefined) delete process.env.CC_PRESENT_SESSION_ID;
-      else process.env.CC_PRESENT_SESSION_ID = prevPresent;
-    }
+    const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
+    h.start("pi-own-id");
+    expect(process.env.CC_PRESENT_SESSION_ID).toBe("pi-own-id");
+    expect(h.watches).toHaveLength(0);
+    await h.ask({ question: "Proceed?" });
+    expect(h.watches).toHaveLength(1);
+    expect(h.watches[0]!.args).toContain("pi-own-id");
+    expect(h.watches[0]!.args).not.toContain("claude-env-leak");
+    expect(h.execs[0]!.args).not.toContain("--session");
+    expect(h.execs[1]!.args).not.toContain("--session");
   });
 
   test("starts watch lazily only on ask or successful bash cc-present show/start", async () => {
     const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
     h.start("pi-lazy");
-    h.toolResult("pi-lazy", "bash", "git status");
-    h.toolResult("pi-lazy", "bash", "cc-present status");
-    h.toolResult("pi-lazy", "bash", "cc-present show page.json", true);
-    h.toolResult("pi-lazy", "read", "cc-present show page.json");
+    h.toolResult("bash", "git status");
+    h.toolResult("bash", "cc-present status");
+    h.toolResult("bash", "cc-present show page.json", true);
+    h.toolResult("read", "cc-present show page.json");
     expect(h.watches).toHaveLength(0);
 
-    h.toolResult("pi-lazy", "bash", "cc-present show page.json");
+    h.toolResult("bash", "cc-present show page.json");
     expect(h.watches).toHaveLength(1);
-    await h.ask("pi-lazy", { question: "Ship?" });
+    await h.ask({ question: "Ship?" });
     expect(h.watches).toHaveLength(1);
 
-    h.toolResult("pi-lazy", "bash", "cc-present show --replace page.json");
+    h.toolResult("bash", "cc-present show --replace page.json");
     expect(h.watches[0]!.killed).toBe(true);
     expect(h.watches).toHaveLength(2);
     await h.watches[0]!.close(0);
     expect(h.watches).toHaveLength(2);
   });
 
-  test("formats ask answers, write-ins, dismissals, and show artifact taps without raw JSON", async () => {
+  test("formats ask answers, write-ins, dismissals, ev.shown, and show artifact taps without raw JSON", async () => {
     const h = harness([
       { out: "url: http://127.0.0.1:7431/p/q\n" },
       { out: "rev: 1\n" },
@@ -274,9 +278,10 @@ describe("cc-present pi ask extension", () => {
       { out: "url: http://127.0.0.1:7431/p/q\n" },
       { out: "rev: 3\n" },
     ]);
-    const rChoice = await h.ask("pi-msg", { question: "Deploy?", options: ["Canary", "All"] });
-    const rInput = await h.ask("pi-msg", { question: "Tag name?" });
-    const rDismiss = await h.ask("pi-msg", { question: "Optional note?" });
+    h.start("pi-msg");
+    const rChoice = await h.ask({ question: "Deploy?", options: ["Canary", "All"] });
+    const rInput = await h.ask({ question: "Tag name?" });
+    const rDismiss = await h.ask({ question: "Optional note?" });
     expect(h.watches).toHaveLength(1);
 
     await h.watches[0]!.emitLine({
@@ -299,6 +304,13 @@ describe("cc-present pi ask extension", () => {
     });
     await h.watches[0]!.emitLine({
       schemaVersion: 1,
+      type: "decision.created",
+      blockId: "plan-card",
+      shown: "Rollout plan",
+      verdict: "approved",
+    });
+    await h.watches[0]!.emitLine({
+      schemaVersion: 1,
       type: "pack.interaction",
       blockId: "page-status-1234",
       payload: { last: { type: "cc-answer", card: "rollout", label: "Pause" } },
@@ -318,6 +330,10 @@ describe("cc-present pi ask extension", () => {
         opts: { deliverAs: "followUp", triggerTurn: true },
       },
       {
+        content: 'Decision on "Rollout plan": approved',
+        opts: { deliverAs: "followUp", triggerTurn: true },
+      },
+      {
         content: 'Answer to "rollout": Pause',
         opts: { deliverAs: "followUp", triggerTurn: true },
       },
@@ -331,7 +347,8 @@ describe("cc-present pi ask extension", () => {
       { out: "url: http://127.0.0.1:7431/p/q\n" },
       { out: "rev: 2\n" },
     ]);
-    await h.ask("pi-close", { question: "Keep cache?" });
+    h.start("pi-close");
+    await h.ask({ question: "Keep cache?" });
     await h.watches[0]!.emitLine({ schemaVersion: 1, type: "present.closed" });
     await h.watches[0]!.close(0);
     expect(h.sent).toHaveLength(1);
@@ -339,7 +356,7 @@ describe("cc-present pi ask extension", () => {
     expect(h.sent[0]!.opts).toEqual({ deliverAs: "followUp", triggerTurn: true });
     expect(h.watches).toHaveLength(1);
 
-    const r2 = await h.ask("pi-close", { question: "Run migrations?" });
+    const r2 = await h.ask({ question: "Run migrations?" });
     expect(h.watches).toHaveLength(2);
     await h.watches[1]!.emitLine({
       schemaVersion: 1,
@@ -355,8 +372,9 @@ describe("cc-present pi ask extension", () => {
 
   test("wakes model with dismissal when --replace supersedes an open ask", async () => {
     const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
-    await h.ask("pi-replace", { question: "Ship canary?" });
-    h.toolResult("pi-replace", "bash", "cc-present show --replace page.json");
+    h.start("pi-replace");
+    await h.ask({ question: "Ship canary?" });
+    h.toolResult("bash", "cc-present show --replace page.json");
     expect(h.watches[0]!.killed).toBe(true);
     expect(h.watches).toHaveLength(2);
     expect(h.sent).toHaveLength(1);
@@ -370,7 +388,8 @@ describe("cc-present pi ask extension", () => {
 
   test("skips non-JSON and malformed watch lines without crashing", async () => {
     const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
-    const r = await h.ask("pi-bad", { question: "Mode?", options: ["Fast", "Safe"] });
+    h.start("pi-bad");
+    const r = await h.ask({ question: "Mode?", options: ["Fast", "Safe"] });
     await h.watches[0]!.emitRaw("not json {");
     await h.watches[0]!.emitRaw("null");
     await h.watches[0]!.emitRaw("{}");
@@ -388,7 +407,8 @@ describe("cc-present pi ask extension", () => {
 
   test("session_shutdown kills watcher and drops late events", async () => {
     const h = harness([{ out: "url: http://127.0.0.1:7431/p/q\n" }, { out: "rev: 1\n" }]);
-    await h.ask("pi-stop", { question: "Proceed?" });
+    h.start("pi-stop");
+    await h.ask({ question: "Proceed?" });
     h.shutdown();
     expect(h.watches[0]!.killed).toBe(true);
     await h.watches[0]!.emitLine({
@@ -407,7 +427,8 @@ describe("cc-present pi ask extension", () => {
       { out: "url: http://127.0.0.1:7431/p/q\n" },
       { err: "daemon refused update", code: 1 },
     ]);
-    await expect(h.ask("pi-err", { question: "Fail?" })).rejects.toThrow("daemon refused update");
+    h.start("pi-err");
+    await expect(h.ask({ question: "Fail?" })).rejects.toThrow("daemon refused update");
     expect(h.watches).toHaveLength(0);
   });
 
