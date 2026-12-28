@@ -227,9 +227,13 @@ examples = ["examples/badge.json"]
 	}
 	var initResult struct {
 		Capabilities map[string]any `json:"capabilities"`
+		Instructions string         `json:"instructions"`
 	}
 	if err := json.Unmarshal(initResp.Result, &initResult); err != nil {
 		t.Fatalf("unmarshal initialize result: %v", err)
+	}
+	if n := len(initResult.Instructions); n == 0 || n > 600 {
+		t.Fatalf("initialize instructions = %d UTF-8 bytes, want 1..600", n)
 	}
 	if exp, ok := initResult.Capabilities["experimental"].(map[string]any); ok {
 		if _, hasChannel := exp["claude/channel"]; hasChannel {

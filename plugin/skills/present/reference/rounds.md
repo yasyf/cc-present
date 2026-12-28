@@ -6,6 +6,8 @@ Part of the `present` skill. `reference/…` paths are relative to the skill dir
 
 A submit on a board you've touched this round also closes the round: those blocks freeze read-only into the "Earlier rounds" drawer, which the human opens from the header's progress menu, and the next round opens on the same URL. A submit on an untouched board records only the revision. Either way, drain the outcomes in this session:
 
+On submit, drain cc-present outcomes in this session: once the board has a submit it prints only the human interactions since the previous submit, each with its block id and time (--new reads since your previous outcomes call, --all the whole state). Summarize in chat, apply to the task, then start another round or close.
+
 ```bash
 cc-present outcomes --session "$CLAUDE_CODE_SESSION_ID"
 ```
