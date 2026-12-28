@@ -4,23 +4,6 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const BIN = "cc-present";
-const execFileAsync = promisify(execFile);
-
-const AskParams = {
-  type: "object",
-  properties: {
-    question: { type: "string", description: "The question to ask the user" },
-    options: {
-      type: "array",
-      items: { type: "string", minLength: 1 },
-      description: "Choices for the user; omit for free-text input",
-    },
-  },
-  required: ["question"],
-  additionalProperties: false,
-};
-
 function formatEvent(ev: Record<string, any>, open: Map<string, string>) {
   const id = String(ev.blockId ?? "");
   const q = open.get(id) ?? ev.shown ?? id;
@@ -54,9 +37,12 @@ function formatEvent(ev: Record<string, any>, open: Map<string, string>) {
   return `${ev.type} on ${id || "board"}`;
 }
 
-export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn, execFn = execFileAsync) {
+export default function (
+  pi: ExtensionAPI,
+  spawnFn: typeof spawn = spawn,
+  execFn = promisify(execFile),
+) {
   let watcher: ChildProcess | null = null;
-  let closed = false;
   const open = new Map<string, string>();
   const send = (customType: string, content: string, details: unknown) =>
     pi.sendMessage(
@@ -72,15 +58,9 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn, execFn
 
   const follow = (replace = false) => {
     if (replace) dismissOpen({ type: "present.closed" });
-    if (watcher) {
-      if (!replace && !closed) return;
-      watcher.kill();
-      watcher = null;
-    }
-    closed = false;
-    const child = spawnFn(BIN, ["watch", "--session", process.env.CC_PRESENT_SESSION_ID!], {
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    if (watcher && !replace) return;
+    watcher?.kill();
+    const child = spawnFn("cc-present", ["watch"], { stdio: ["ignore", "pipe", "ignore"] });
     watcher = child;
     createInterface({ input: child.stdout! }).on("line", (line) => {
       if (!line || watcher !== child) return;
@@ -93,7 +73,7 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn, execFn
       if (!ev || typeof ev !== "object" || typeof ev.type !== "string") return;
       if (ev.type === "channel.changed") return;
       if (ev.type === "present.closed") {
-        closed = true;
+        watcher = null;
         dismissOpen(ev);
         return;
       }
@@ -129,36 +109,37 @@ export default function (pi: ExtensionAPI, spawnFn: typeof spawn = spawn, execFn
       "Combine related unknowns into one ask call; never ask follow-up or clarifying chains.",
       "After calling ask, continue independent work or end your turn to wait for the answer.",
     ],
-    parameters: AskParams,
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "The question to ask the user" },
+        options: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          description: "Choices for the user; omit for free-text input",
+        },
+      },
+      required: ["question"],
+      additionalProperties: false,
+    },
     async execute(_id, rawParams) {
-      const { question, options } = rawParams as {
-        question: string;
-        options?: string[];
-      };
+      const { question, options } = rawParams as { question: string; options?: string[] };
       const id = `ask-${randomUUID().slice(0, 8)}`;
       const qid = `${id}-q`;
       const opts = options?.map((label) => ({ id: label, label }));
       const block = opts?.length
         ? { id: qid, type: "choice", options: opts }
         : { id: qid, type: "input", label: question };
-      const card = {
-        id,
-        type: "card",
-        title: question,
-        mirror: false,
-        children: [block],
-      };
-      const { stdout } = await execFn(BIN, ["start", "--title", "Questions"]);
-      const up = execFn(BIN, ["update-block", "-", "--round", "current"]);
+      const card = { id, type: "card", title: question, mirror: false, children: [block] };
+      const { stdout } = await execFn("cc-present", ["start", "--title", "Questions"]);
+      const up = execFn("cc-present", ["update-block", "-", "--round", "current"]);
       up.child.stdin!.end(JSON.stringify(card));
       await up;
       open.set(qid, question);
       follow();
       const url = stdout.match(/^tailnet: (.+)$/m)?.[1] ?? stdout.match(/^url: (.+)$/m)?.[1] ?? "";
-      return {
-        content: [{ type: "text", text: url ? `asked ${id} (${url})` : `asked ${id}` }],
-        details: { id, url },
-      };
+      const text = url ? `asked ${id} (${url})` : `asked ${id}`;
+      return { content: [{ type: "text", text }], details: { id, url } };
     },
   });
 }

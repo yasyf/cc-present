@@ -251,7 +251,7 @@ describe("cc-present pi ask extension", () => {
     expect(h.watches).toHaveLength(0);
     await h.ask({ question: "Proceed?" });
     expect(h.watches).toHaveLength(1);
-    expect(h.watches[0]!.args).toContain("pi-own-id");
+    expect(h.watches[0]!.args).not.toContain("--session");
     expect(h.watches[0]!.args).not.toContain("claude-env-leak");
     expect(h.execs[0]!.args).not.toContain("--session");
     expect(h.execs[1]!.args).not.toContain("--session");
@@ -453,6 +453,6 @@ describe("cc-present pi ask extension", () => {
   test("keeps pi/ask.ts within the formatted line cap", () => {
     const src = readFileSync(join(import.meta.dir, "ask.ts"), "utf8");
     const lines = src.replace(/\n$/, "").split("\n");
-    expect(lines.length).toBeLessThanOrEqual(183);
+    expect(lines.length).toBeLessThanOrEqual(145);
   });
 });
