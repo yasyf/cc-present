@@ -74,7 +74,7 @@ After resolving, as in the pack's `examples/card.json`, with `note` kept:
   "note": "Bumps the interaction library this release depends on.",
   "title": "deps: cc-interact v0.35.1 — build the daemon client identity once per process",
   "url": "https://github.com/yasyf/cc-present/pull/8",
-  "author": "yasyf",
+  "author": "octocat",
   "state": "merged",
   "base": "main",
   "head": "deps-cc-interact-v0-35-1",
