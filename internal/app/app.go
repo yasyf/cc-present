@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +16,6 @@ import (
 	"github.com/yasyf/cc-interact/channelsetup"
 	"github.com/yasyf/cc-interact/cmd"
 	ccd "github.com/yasyf/cc-interact/daemon"
-	"github.com/yasyf/cc-interact/delivery"
 	"github.com/yasyf/cc-interact/procs"
 	"github.com/yasyf/daemonkit"
 	"github.com/yasyf/daemonkit/paths"
@@ -187,28 +184,12 @@ func Deps() cmd.Deps {
 			}
 			return l.Stop(ctx)
 		},
-		ClaudePID:     windowPID,
+		ClaudePID:     procs.WindowPID,
 		WindowAlive:   procs.LiveWindow,
 		TerminalEvent: func(t string) bool { return t == ccdaemon.EventPresentClosed },
 		Serve:         serve,
 		ChannelTools:  channelTools,
 	}
-}
-
-func windowPID() int {
-	return windowPIDWith(procs.WindowPID)
-}
-
-func windowPIDWith(ancestorPID func() int) int {
-	if pid := ancestorPID(); pid != 0 {
-		return pid
-	}
-	if sid := strings.TrimSpace(os.Getenv(delivery.PiSessionEnv)); sid != "" {
-		if entry, ok, err := delivery.LookupSession("", sid); err == nil && ok && entry.Alive() {
-			return entry.PID
-		}
-	}
-	return 0
 }
 
 // serve runs the long-lived daemon, binding and authenticating the HTTP plane

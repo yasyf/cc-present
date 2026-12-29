@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,7 +25,6 @@ type sessionDeps struct {
 	getenv      func(string) string
 	getwd       func() (string, error)
 	readAgentID func(context.Context, string) (string, error)
-	lookupPID   func(int) string
 	gitToplevel func(context.Context, string) string
 }
 
@@ -35,7 +33,6 @@ func defaultSessionDeps() sessionDeps {
 		getenv:      os.Getenv,
 		getwd:       os.Getwd,
 		readAgentID: delivery.ReadCursorAgentID,
-		lookupPID:   lookupRegistrySessionByPID,
 		gitToplevel: gitToplevelDir,
 	}
 }
@@ -61,9 +58,6 @@ func resolveSessionWith(ctx context.Context, flagSession, cwd string, claudePID 
 		}
 	}
 	if claudePID > 0 {
-		if id := deps.lookupPID(claudePID); id != "" {
-			return id
-		}
 		return ""
 	}
 	root := resolveWorkspaceRoot(ctx, cwd, deps)
@@ -71,38 +65,6 @@ func resolveSessionWith(ctx context.Context, flagSession, cwd string, claudePID 
 		return ""
 	}
 	return workspaceSessionID(root)
-}
-
-func lookupRegistrySessionByPID(pid int) string {
-	if pid <= 0 {
-		return ""
-	}
-	dir, err := delivery.AgentCoreSessionsDir()
-	if err != nil {
-		return ""
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	var bestID, bestTS string
-	for _, de := range entries {
-		name := de.Name()
-		if de.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		stem := strings.TrimSuffix(name, ".json")
-		entry, ok, err := delivery.LookupSession(dir, stem)
-		if err != nil || !ok || entry.PID != pid || !entry.Alive() {
-			continue
-		}
-		ts := cmp.Or(entry.UpdatedAt, entry.StartedAt)
-		if bestID == "" || ts > bestTS {
-			bestID = entry.ID
-			bestTS = ts
-		}
-	}
-	return bestID
 }
 
 func resolveWorkspaceRoot(ctx context.Context, cwd string, deps sessionDeps) string {
