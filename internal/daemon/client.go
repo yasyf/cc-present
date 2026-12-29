@@ -15,35 +15,15 @@ import (
 // consumers (watch, channel) so their presence cursors never contend.
 const resolveConsumer = "cli"
 
-type envelopeCaller interface {
-	Do(ctx context.Context, env ccd.Envelope) (ccd.Reply, error)
-}
-
-type serverCaller struct{ s *ccd.Server }
-
-func (c serverCaller) Do(ctx context.Context, env ccd.Envelope) (ccd.Reply, error) {
-	return c.s.Dispatch(ctx, env), nil
-}
-
 // Client is the typed control client the CLI speaks through. It wraps the
 // substrate control client and marshals each op's body.
-type Client struct {
-	c     envelopeCaller
-	close func() error
-}
+type Client struct{ c *ccd.Client }
 
 // NewClient wraps a substrate control client.
-func NewClient(c *ccd.Client) *Client { return &Client{c: c, close: c.Close} }
-
-func newServerClient(s *ccd.Server) *Client { return &Client{c: serverCaller{s: s}} }
+func NewClient(c *ccd.Client) *Client { return &Client{c: c} }
 
 // CloseSession closes the persistent control session.
-func (cl *Client) CloseSession() error {
-	if cl.close == nil {
-		return nil
-	}
-	return cl.close()
-}
+func (cl *Client) CloseSession() error { return cl.c.Close() }
 
 // StartResult is what a start reports back to the CLI.
 type StartResult struct {

@@ -63,21 +63,6 @@ func HTTPSnippetStore(port int) SnippetStore {
 	}
 }
 
-// StoreSnippetStore returns a SnippetStore that writes snippets directly into ast.
-func StoreSnippetStore(ast *assets.Store) SnippetStore {
-	return func(s assets.Snippet) (string, error) {
-		b, err := json.Marshal(s)
-		if err != nil {
-			return "", err
-		}
-		sha, err := ast.Put(b)
-		if err != nil {
-			return "", fmt.Errorf("store snippet %q: %w", s.Label, err)
-		}
-		return sha, nil
-	}
-}
-
 // LocalSnippetStore computes a snippet's content SHA without uploading it.
 func LocalSnippetStore(s assets.Snippet) (string, error) {
 	b, err := json.Marshal(s)

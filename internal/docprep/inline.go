@@ -111,23 +111,6 @@ func HTTPUploaderIn(port int, cwd string) Uploader {
 	}
 }
 
-// StoreUploaderIn returns an Uploader that resolves relative paths against cwd
-// and writes them directly into ast.
-func StoreUploaderIn(ast *assets.Store, cwd string) Uploader {
-	return func(path string, kind doc.AssetKind) (string, error) {
-		f, _, err := openMediaFile(ResolvePath(cwd, path), kind)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = f.Close() }()
-		sha, err := ast.PutReader(f)
-		if err != nil {
-			return "", fmt.Errorf("store %q: %w", path, err)
-		}
-		return "asset:" + sha, nil
-	}
-}
-
 func postAsset(port int, b []byte, contentType string) (string, error) {
 	return postAssetReader(port, bytes.NewReader(b), contentType)
 }
