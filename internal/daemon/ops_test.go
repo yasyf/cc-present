@@ -2139,3 +2139,124 @@ func TestShow(t *testing.T) {
 		}
 	})
 }
+
+func TestNamedPagesSurviveWindowSettle(t *testing.T) {
+	const (
+		displayDocV2 = `{"version":1,"title":"probe.html","blocks":[{"id":"artifact","type":"display.artifact","kind":"html","source":"probe v2"}]}`
+		pageOne      = `{"id":"page-one-11111111","type":"ui.page","title":"Storage options","blocks":[{"kind":"text","text":"v1"}]}`
+		pageOneV2    = `{"id":"page-one-11111111","type":"ui.page","title":"Storage options","blocks":[{"kind":"text","text":"v2"}]}`
+	)
+	h := newHarness(t)
+	ctx := context.Background()
+
+	board := handleStart(h.hc(body{Doc: json.RawMessage(approvalDoc)}), showPacks{}, nilDisplay, noChannel)
+	if !board.OK {
+		t.Fatalf("start main board: %s", board.Error)
+	}
+
+	htmlPage := handleStart(childOf(h, body{Doc: json.RawMessage(displayDoc), Named: true, New: true}, "page-html"), showPacks{}, nilDisplay, noChannel)
+	if !htmlPage.OK {
+		t.Fatalf("start named html page: %s", htmlPage.Error)
+	}
+	var htmlRes result
+	if err := json.Unmarshal(htmlPage.Body, &htmlRes); err != nil {
+		t.Fatalf("decode html page result: %v", err)
+	}
+
+	jsonPage := handleShow(childOf(h, body{Title: "Storage options", Block: json.RawMessage(pageOne), Named: true, New: true}, "page-json"), showPacks{}, nilDisplay, noChannel)
+	if !jsonPage.OK {
+		t.Fatalf("show named json page: %s", jsonPage.Error)
+	}
+	var jsonRes result
+	if err := json.Unmarshal(jsonPage.Body, &jsonRes); err != nil {
+		t.Fatalf("decode json page result: %v", err)
+	}
+
+	for i, id := range []string{board.SubjectID, htmlPage.SubjectID, jsonPage.SubjectID} {
+		if _, err := h.cc.DB().ExecContext(ctx, `UPDATE subjects SET created_at=? WHERE id=?`, int64(1000+i*60), id); err != nil {
+			t.Fatalf("set created_at for %s: %v", id, err)
+		}
+	}
+
+	mainWindow := subject.Window{Session: "s1", ClaudePID: 100}
+	for i := range 2 {
+		boot, err := h.resolver.Settle(ctx, mainWindow, scopeSentinel)
+		if err != nil {
+			t.Fatalf("Settle %d: %v", i+1, err)
+		}
+		if boot != "" {
+			t.Fatalf("Settle %d detached %q, want none", i+1, boot)
+		}
+	}
+
+	for _, want := range []struct {
+		session string
+		id      string
+		pid     int
+	}{
+		{session: "s1", id: board.SubjectID, pid: 100},
+		{session: "page-html", id: htmlPage.SubjectID, pid: 0},
+		{session: "page-json", id: jsonPage.SubjectID, pid: 0},
+	} {
+		sub, ok, err := h.resolver.Store.FindBySessionScope(ctx, want.session, scopeSentinel)
+		if err != nil || !ok || sub.ID != want.id || sub.ClaudePID != want.pid {
+			t.Fatalf("session %q = (id=%q pid=%d ok=%v err=%v), want (id=%q pid=%d ok=true)",
+				want.session, sub.ID, sub.ClaudePID, ok, err, want.id, want.pid)
+		}
+	}
+
+	htmlAgain := handleStart(childOf(h, body{Doc: json.RawMessage(displayDocV2), Named: true}, "page-html"), showPacks{}, nilDisplay, noChannel)
+	if !htmlAgain.OK {
+		t.Fatalf("re-show named html page: %s", htmlAgain.Error)
+	}
+	var htmlAgainRes result
+	if err := json.Unmarshal(htmlAgain.Body, &htmlAgainRes); err != nil {
+		t.Fatalf("decode html re-show result: %v", err)
+	}
+	if htmlAgain.SubjectID != htmlPage.SubjectID || htmlAgainRes.URL != htmlRes.URL {
+		t.Fatalf("html re-show = (id=%q url=%q), want (id=%q url=%q)",
+			htmlAgain.SubjectID, htmlAgainRes.URL, htmlPage.SubjectID, htmlRes.URL)
+	}
+	htmlState := reduceSubject(t, h, htmlPage.SubjectID)
+	if !strings.Contains(string(htmlState.Doc.Blocks[0].(*doc.PackBlock).PayloadJSON()), `"probe v2"`) {
+		t.Fatalf("html re-show payload = %s, want probe v2", htmlState.Doc.Blocks[0].(*doc.PackBlock).PayloadJSON())
+	}
+
+	jsonAgain := handleShow(childOf(h, body{Title: "Storage options", Block: json.RawMessage(pageOneV2), Named: true}, "page-json"), showPacks{}, nilDisplay, noChannel)
+	if !jsonAgain.OK {
+		t.Fatalf("re-show named json page: %s", jsonAgain.Error)
+	}
+	var jsonAgainRes result
+	if err := json.Unmarshal(jsonAgain.Body, &jsonAgainRes); err != nil {
+		t.Fatalf("decode json re-show result: %v", err)
+	}
+	if jsonAgain.SubjectID != jsonPage.SubjectID || jsonAgainRes.URL != jsonRes.URL {
+		t.Fatalf("json re-show = (id=%q url=%q), want (id=%q url=%q)",
+			jsonAgain.SubjectID, jsonAgainRes.URL, jsonPage.SubjectID, jsonRes.URL)
+	}
+	jsonState := reduceSubject(t, h, jsonPage.SubjectID)
+	if !strings.Contains(string(jsonState.Doc.Blocks[0].(*doc.PackBlock).PayloadJSON()), `"v2"`) {
+		t.Fatalf("json re-show payload = %s, want v2", jsonState.Doc.Blocks[0].(*doc.PackBlock).PayloadJSON())
+	}
+
+	boot, err := h.resolver.Settle(ctx, mainWindow, scopeSentinel)
+	if err != nil {
+		t.Fatalf("Settle after re-show: %v", err)
+	}
+	if boot != "" {
+		t.Fatalf("Settle after re-show detached %q, want none", boot)
+	}
+	for _, want := range []struct {
+		session string
+		id      string
+	}{
+		{session: "page-html", id: htmlPage.SubjectID},
+		{session: "page-json", id: jsonPage.SubjectID},
+	} {
+		sub, ok, err := h.resolver.Store.FindBySessionScope(ctx, want.session, scopeSentinel)
+		if err != nil || !ok || sub.ID != want.id || sub.ClaudePID != 0 {
+			t.Fatalf("after re-show session %q = (id=%q pid=%d ok=%v err=%v), want (id=%q pid=0 ok=true)",
+				want.session, sub.ID, sub.ClaudePID, ok, err, want.id)
+		}
+	}
+}
