@@ -72,8 +72,8 @@ github.com/vishvananda/netns v0.0.0-20200728191858-db3c7e526aae h1:4hwBBUfQCFe3C
 github.com/vishvananda/netns v0.0.0-20200728191858-db3c7e526aae/go.mod h1:DD4vA1DwXk04H54A1oHXtwZmA0grkVMdPxx/VGLCah0=
 github.com/yasyf/cc-context v0.28.5-0.20260720034201-f18e537f26a5 h1:KITFFVZaBYIc/qAaCBaVYsTCNW9nm0fWSV0fhQ92Oo0=
 github.com/yasyf/cc-context v0.28.5-0.20260720034201-f18e537f26a5/go.mod h1:jKWoW+L218X0RxqdKTQlLgn1mFbD6jtjwwSX2nWfeOY=
-github.com/yasyf/cc-interact v0.47.0 h1:2ceqkwg+rfw6315mtnSo4iOAw0Gg4kBtnkS0GK4qGUo=
-github.com/yasyf/cc-interact v0.47.0/go.mod h1:+Om3PvOZlzFYQBDTVLEbgW4M+c9ZnQQqt/FbtLa+mPA=
+github.com/yasyf/cc-interact v0.48.0 h1:WieNYss3XeE6JTBhWRb3TUhQ4nXDHXmP3/aHswRzfAw=
+github.com/yasyf/cc-interact v0.48.0/go.mod h1:+Om3PvOZlzFYQBDTVLEbgW4M+c9ZnQQqt/FbtLa+mPA=
 github.com/yasyf/daemonkit v0.35.1 h1:M1UKUOKEEGw4mrhXqah+6f06PLmOFWBVsxL370XZBTk=
 github.com/yasyf/daemonkit v0.35.1/go.mod h1:hEUZvGh+jCBOJmltSQa3QZR0kqV6G/ApJoViU1aAMps=
 github.com/yasyf/synckit v0.47.0 h1:jRhXGlnHy45HHUIyI8Lcxb3OMNxkzzWrGsXzTDQSekw=
