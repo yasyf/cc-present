@@ -209,7 +209,7 @@ func handleStart(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc, chann
 			return errReply(err.Error())
 		}
 	}
-	sub, _, err := hc.Subjects.Start(hc.Ctx, hc.Window, hc.Scope, slug, lifecycle, fresh)
+	sub, _, err := hc.Subjects.Start(hc.Ctx, startWindow(hc.Window, b.Named), hc.Scope, slug, lifecycle, fresh)
 	writeMu.Unlock()
 	if err != nil {
 		return errReply(err.Error())
@@ -279,7 +279,7 @@ func handleShow(hc ccd.HandlerCtx, pt doc.PackTypes, display displayFunc, channe
 		}
 	}
 	slug := slugify(standalone.Title) + "--" + randomHex(4)
-	sub, _, err := hc.Subjects.Start(hc.Ctx, hc.Window, hc.Scope, slug, lifecycle, fresh)
+	sub, _, err := hc.Subjects.Start(hc.Ctx, startWindow(hc.Window, b.Named), hc.Scope, slug, lifecycle, fresh)
 	if err != nil {
 		return errReply(err.Error())
 	}
@@ -397,6 +397,13 @@ func clonePackBlock(pb *doc.PackBlock) *doc.PackBlock {
 	cp := *pb
 	cp.Fields = fields
 	return &cp
+}
+
+func startWindow(w subject.Window, named bool) subject.Window {
+	if named {
+		return subject.Window{Session: w.Session}
+	}
+	return w
 }
 
 func resumeGuard(hc ccd.HandlerCtx, cur subject.Subject, named bool, seed *doc.Doc) error {

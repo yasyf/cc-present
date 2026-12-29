@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const maxSourceLines = 21050
+const maxSourceLines = 21057
 
 func TestSourceLineBudget(t *testing.T) {
 	repoFS := os.DirFS(filepath.Join("..", ".."))

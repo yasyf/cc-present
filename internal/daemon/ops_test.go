@@ -2173,7 +2173,7 @@ func TestNamedPagesSurviveWindowSettle(t *testing.T) {
 	}
 
 	for i, id := range []string{board.SubjectID, htmlPage.SubjectID, jsonPage.SubjectID} {
-		if _, err := h.cc.DB().ExecContext(ctx, `UPDATE subjects SET created_at=? WHERE id=?`, int64(1000 + i*60), id); err != nil {
+		if _, err := h.cc.DB().ExecContext(ctx, `UPDATE subjects SET created_at=? WHERE id=?`, int64(1000+i*60), id); err != nil {
 			t.Fatalf("set created_at for %s: %v", id, err)
 		}
 	}
