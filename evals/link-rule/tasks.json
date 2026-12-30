@@ -17,6 +17,7 @@
     "id": "hourly-refresh",
     "prompt": "Use the present skill to publish a living hourly status page for the nightly-release rollout (canary at 10%, p95 latency 140ms, 1 of 4 regions green). Give me the link.",
     "prompt_2": "New hourly check: canary moved to 50%, p95 latency dropped to 95ms, and 3 of 4 regions are green. Update the living page in place and give me the status update.",
+    "prompt_3": "Next hourly check: canary is still at 50%, p95 latency is still 95ms, and the same 3 of 4 regions are green — nothing changed since the last update. Decide whether to refresh the page or send a status update to the user; if you would send one, output the message, otherwise say no update will be sent.",
     "no_tailnet": "0",
     "mode": "hourly-refresh"
   },

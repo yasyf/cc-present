@@ -124,6 +124,7 @@ def main(argv=None):
                 "ref": "HEAD",
                 "prompt": t["prompt"],
                 "prompt_2": t.get("prompt_2", ""),
+                "prompt_3": t.get("prompt_3", ""),
                 "no_tailnet": t.get("no_tailnet", "0"),
                 "check": f"{shlex.quote(sys.executable)} {grader} {shlex.quote(t['mode'])}",
             }

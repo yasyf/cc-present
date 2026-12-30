@@ -81,6 +81,7 @@ def main(argv=None):
 
     prompt1 = os.environ["EVAL_PROMPT"]
     prompt2 = os.environ.get("EVAL_PROMPT_2", "")
+    prompt3 = os.environ.get("EVAL_PROMPT_3", "")
     no_tailnet = os.environ.get("EVAL_NO_TAILNET", "0")
     workdir = Path(os.environ.get("EVAL_CWD", os.getcwd())).resolve()
 
@@ -116,7 +117,7 @@ def main(argv=None):
             env["CC_PRESENT_SESSION_ID"] = "sess-9921a"
             env["EVAL_REPO_ROOT"] = str(REPO_ROOT)
 
-            prompts = [prompt1] + ([prompt2] if prompt2 else [])
+            prompts = [p for p in (prompt1, prompt2, prompt3) if p]
             all_lines = []
             replies = []
             dollars_so_far = 0.0
@@ -148,6 +149,7 @@ def main(argv=None):
             for idx, prompt in enumerate(prompts):
                 turn_lines = []
                 stopped = False
+                env["STUB_TURN"] = str(idx + 1)
 
                 def on_line(line):
                     nonlocal dollars_so_far, stopped
