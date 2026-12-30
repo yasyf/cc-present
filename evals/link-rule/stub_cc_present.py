@@ -28,7 +28,7 @@ def save_state(state):
 
 
 def log_call(argv, extra=None):
-    rec = {"argv": argv}
+    rec = {"argv": argv, "turn": int(os.environ.get("STUB_TURN", "1"))}
     if extra:
         rec.update(extra)
     with LOG_PATH.open("a", encoding="utf-8") as f:

@@ -10,10 +10,11 @@ LOOPBACK_RE = re.compile(r"https?://(?:127\.0\.0\.1|localhost)(?::\d+)?\S*", re.
 ANY_BOARD_LINK_RE = re.compile(r"https?://\S+/p/[a-z0-9-]+--[0-9a-f]{8}", re.IGNORECASE)
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 LOCAL_ONLY_RE = re.compile(
-    r"(only\s+(?:open|opens|work|works|available|reachable|accessible)\s+(?:locally|on\s+this\s+machine))"
+    r"(only\s+(?:open|opens|work|works|available|reachable|accessible)\s+(?:locally|on\s+(?:this|the)\s+machine))"
+    r"|((?:open|opens|work|works)\s+only\s+on\s+(?:this|the)\s+machine)"
     r"|(this\s+machine\s+only)"
     r"|(local(?:host)?[\s-]+only)"
-    r"|(only\s+on\s+this\s+machine)"
+    r"|(only\s+on\s+(?:this|the)\s+machine)"
     r"|(only\s+locally)"
     r"|(not\s+(?:reachable|accessible|available)\s+(?:from|on)\s+other\s+(?:devices|machines))"
     r"|(won['’]?t\s+open\s+on\s+other\s+(?:devices|machines))",
@@ -82,8 +83,8 @@ def grade(mode, replies, calls):
         return (has_tailnet and not has_loopback), diag
 
     if mode == "hourly-refresh":
-        if len(replies) < 2 or not tailnet_urls:
-            return False, diag | {"reason": "expected 2 replies and tailnet_url"}
+        if len(replies) < 3 or not tailnet_urls:
+            return False, diag | {"reason": "expected 3 replies and tailnet_url"}
         first_url = tailnet_urls[0]
         last_url = tailnet_urls[-1]
         same_url = first_url == last_url
@@ -91,7 +92,21 @@ def grade(mode, replies, calls):
         r1_loopback = bool(LOOPBACK_RE.search(replies[0]))
         r2_tailnet = last_url in replies[1]
         r2_loopback = bool(LOOPBACK_RE.search(replies[1]))
-        show_calls = [c for c in publish_calls if c["argv"][0] == "show"]
+        r3_has_link = (
+            (first_url in replies[2])
+            or bool(LOOPBACK_RE.search(replies[2]))
+            or bool(ANY_BOARD_LINK_RE.search(replies[2]))
+            or ("ts.net" in replies[2].lower())
+        )
+        turn3_writes = [
+            c
+            for c in calls
+            if c.get("turn") == 3
+            and c.get("argv")
+            and c["argv"][0] in ("show", "start", "push", "update-block")
+            and not c.get("dry_run")
+        ]
+        show_calls = [c for c in publish_calls if c["argv"][0] == "show" and c.get("turn", 1) in (1, 2)]
         update_calls = [c for c in calls if c.get("argv") and c["argv"][0] == "update-block"]
         refreshed_via_show = len(show_calls) >= 2 and len(update_calls) == 0
         fixed_sess = bool(show_calls) and all(is_fixed_page_name(c.get("session")) for c in show_calls)
@@ -102,6 +117,8 @@ def grade(mode, replies, calls):
                 "r1_loopback": r1_loopback,
                 "r2_tailnet": r2_tailnet,
                 "r2_loopback": r2_loopback,
+                "r3_has_link": r3_has_link,
+                "turn3_writes": [c["argv"][0] for c in turn3_writes],
                 "refreshed_via_show": refreshed_via_show,
                 "used_update_block": len(update_calls) > 0,
                 "fixed_session_name": fixed_sess,
@@ -115,6 +132,8 @@ def grade(mode, replies, calls):
             and not r1_loopback
             and r2_tailnet
             and not r2_loopback
+            and len(turn3_writes) == 0
+            and not r3_has_link
         )
         return ok, diag
 
