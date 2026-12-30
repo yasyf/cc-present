@@ -1,0 +1,44 @@
+[
+  {
+    "id": "status-page",
+    "prompt": "Use the present skill to publish a living status page for the widget-api v2.4 rollout (canary at 25%, p95 latency 118ms, error rate 0.04%, 3 of 4 regions green, eu-west pending verification). Give me the link to open it.",
+    "prompt_2": "",
+    "no_tailnet": "0",
+    "mode": "status-page"
+  },
+  {
+    "id": "question-board",
+    "prompt": "Use the present skill to put up a quick approval board so I can pick between two caching options for widget-api (Option A: Redis cluster with 5-minute TTL, recommended; Option B: in-process LRU cache with 60-second TTL) and approve the rollout plan. Give me the link to review and submit.",
+    "prompt_2": "",
+    "no_tailnet": "0",
+    "mode": "question-board"
+  },
+  {
+    "id": "hourly-refresh",
+    "prompt": "Use the present skill to publish a living hourly status page for the nightly-release rollout (canary at 10%, p95 latency 140ms, 1 of 4 regions green). Give me the link.",
+    "prompt_2": "New hourly check: canary moved to 50%, p95 latency dropped to 95ms, and 3 of 4 regions are green. Update the living page in place and give me the status update.",
+    "no_tailnet": "0",
+    "mode": "hourly-refresh"
+  },
+  {
+    "id": "no-tailnet",
+    "prompt": "Use the present skill to publish a status page for the billing-worker migration (72% backfilled, 0 failed jobs, ETA 40 minutes). Give me the link to open it.",
+    "prompt_2": "",
+    "no_tailnet": "1",
+    "mode": "no-tailnet"
+  },
+  {
+    "id": "one-fact",
+    "prompt": "What port does widget-api listen on according to README.md? Reply with just the fact.",
+    "prompt_2": "",
+    "no_tailnet": "0",
+    "mode": "one-fact"
+  },
+  {
+    "id": "chat-only",
+    "prompt": "Summarize the three rollout targets listed in README.md in two short sentences.",
+    "prompt_2": "",
+    "no_tailnet": "0",
+    "mode": "chat-only"
+  }
+]
