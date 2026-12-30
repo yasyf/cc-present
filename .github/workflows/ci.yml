@@ -241,6 +241,9 @@ jobs:
       - name: Test capt-hook pack
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: uvx --isolated --python 3.13 'capt-hook>=12.122.29' pack test plugin
+      - name: Test link-rule eval suite
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 -m unittest discover -s evals/link-rule -v
       # Lockstep gate: the plugin manifest version and the binrun descriptor's
       # pinned version must agree, so a release always resolves the artifact that
       # matches the shipped plugin. tail -n +2 drops the descriptor's shebang line,
